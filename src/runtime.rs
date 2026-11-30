@@ -6,6 +6,14 @@ use engine_backend::scene::{ClassSpec, ComponentsBuilder};
 use engine_backend::subsystems::render::{AnimatedContentRegistration, RenderFeatureRegistration};
 use particles_component::ParticleEmitterComponent;
 
+/// The pass's pool from the project's `particles` settings.
+fn configure_renderer(config: helio::RendererConfig) -> helio::RendererConfig {
+    use engine_backend::subsystems::render::helio_renderer::project_settings;
+    config.with_feature(helio_pass_corona::ParticleSettings::from_settings(
+        &project_settings::resolved(&helio_pass_corona::PARTICLES),
+    ))
+}
+
 /// Everything the plugin registers for a game (and the editor).
 pub(crate) fn build(p: &mut pulsar_plugins::PluginBuilder) {
     // ── Component classes ───────────────────────────────────────────────────
@@ -19,7 +27,13 @@ pub(crate) fn build(p: &mut pulsar_plugins::PluginBuilder) {
     p.add(RenderFeatureRegistration {
         origin: p.origin(),
         features: particles_component::render_features,
-        configure: |config| config,
+        configure: configure_renderer,
+    });
+
+    // The project's `particles` settings group.
+    p.add(pulsar_settings::project::rendering::SettingsGroupRegistration {
+        origin: p.origin(),
+        group: &helio_pass_corona::PARTICLES,
     });
 
     // The emitters' source rows and the join that places them at their owners
@@ -28,7 +42,7 @@ pub(crate) fn build(p: &mut pulsar_plugins::PluginBuilder) {
         origin: p.origin(),
         name: "particles.rows",
         register_columns: particles_component::register_columns,
-        derivation: Some(particles_component::derivation),
+        derivation: Some(crate::pool::derivation),
     });
 
     // Particles move on their own: a realtime viewport keeps drawing while an

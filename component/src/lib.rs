@@ -9,7 +9,7 @@
 //!   (`helio_pass_corona::scene_rows`).
 //! - What the engine runs for them: the plugin's Helio feature
 //!   ([`render_features`]: `helio_pass_corona::CoronaFeature`), its scene
-//!   rows ([`register_columns`], [`derivation`]) and whether live emitters
+//!   rows ([`register_columns`], [`emitter_rows`]) and whether live emitters
 //!   keep a realtime viewport drawing ([`watch_particles`],
 //!   [`particles_live`]).
 //!
@@ -98,15 +98,15 @@ pub fn register_columns(store: &mut SceneGpuStore, device: &std::sync::Arc<wgpu:
 
 /// The emitters' scene rows: the plugin's join from source rows to the
 /// Corona pass's emitter rows, placed at their owners with their pool ranges.
-pub fn derivation(
+pub fn emitter_rows(
     device: &wgpu::Device,
     keys: helio_scene_join::RowJoinKeys,
-) -> Box<dyn helio_scene_join::SceneDerivation> {
-    Box::new(helio_pass_corona::scene_rows::scene_rows(
+) -> helio_scene_join::RowJoin {
+    helio_pass_corona::scene_rows::scene_rows(
         device,
         keys,
         helio_scene_join::BufferKey::of(CORONA_EMITTER_SOURCES_BUFFER),
-    ))
+    )
 }
 
 /// Particles move on their own: a realtime viewport keeps drawing while an

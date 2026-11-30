@@ -40,6 +40,7 @@ pub fn build(p: &mut pulsar_plugins::PluginBuilder) {
 
 pub use particles_component;
 
+mod pool;
 pub mod runtime;
 
 // The plugin as a library of its own, loaded by the editor from `plugins/editor`

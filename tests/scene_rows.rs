@@ -255,3 +255,70 @@ fn particle_emitters_take_disjoint_ranges_of_the_particle_pool() {
         "the one that reaches the end is clamped to it: {placed:?}"
     );
 }
+
+/// The project's particle pool is what the scene's join allocates from: a
+/// smaller pool clamps the ranges to it, and a change applies to a scene
+/// already being derived.
+#[test]
+fn the_projects_particle_pool_bounds_the_emitters_ranges() {
+    use engine_state::settings::{global_config, NS_PROJECT};
+    use particles_component::{CoronaEmitterSourceRow, ParticleEmitterComponent};
+    let Some((device, queue)) = device() else {
+        eprintln!("skipping: no GPU adapter available");
+        return;
+    };
+    pulsar_settings::register_all_settings(global_config());
+    let pool_setting = |value: &str| {
+        global_config()
+            .owner_handle(NS_PROJECT, "particles")
+            .expect("the plugin registers its settings")
+            .set("max_particles", value.to_string())
+            .unwrap();
+    };
+    let _restore = RestorePool;
+    let mut scene = SceneDb::new();
+    for x in 0..2 {
+        let owner = place(&mut scene, "emitter", at([f64::from(x), 0.0, 0.0]));
+        let emitter = ParticleEmitterComponent {
+            max_particles: 65_536,
+            ..Default::default()
+        };
+        pulsar_world_registry::attach_value(&mut scene.world, owner, emitter).unwrap();
+    }
+    engine_backend::scene::ensure_gpu_mirror(&mut scene, Arc::clone(&device), Arc::clone(&queue));
+    let mut join = Join {
+        join: engine_backend::scene::environment_join(&device),
+        device,
+        queue,
+    };
+    let counts = |join: &mut Join, scene: &mut SceneDb| {
+        let out = join.run(scene);
+        let rows: Vec<CoronaEmitterSourceRow> = join.read(&out, "corona_emitters");
+        let mut counts: Vec<u32> = rows
+            .iter()
+            .filter(|row| row.motion[11] != 0.0)
+            .map(|row| row.range[2])
+            .collect();
+        counts.sort_unstable();
+        counts
+    };
+
+    assert_eq!(counts(&mut join, &mut scene), vec![65_536, 65_536]);
+    // One emitter's worth of pool: the second gets nothing, in the same scene.
+    pool_setting("65536");
+    assert_eq!(counts(&mut join, &mut scene), vec![0, 65_536]);
+    pool_setting("262144");
+    assert_eq!(counts(&mut join, &mut scene), vec![65_536, 65_536]);
+}
+
+/// Puts the pool setting back: the config is the process's.
+struct RestorePool;
+
+impl Drop for RestorePool {
+    fn drop(&mut self) {
+        use engine_state::settings::{global_config, NS_PROJECT};
+        if let Some(handle) = global_config().owner_handle(NS_PROJECT, "particles") {
+            let _ = handle.set("max_particles", "1048576".to_string());
+        }
+    }
+}

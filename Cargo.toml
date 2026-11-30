@@ -23,6 +23,13 @@ plugin_editor_api = { workspace = true, optional = true }
 pulsar_plugins = { workspace = true }
 # The plugin's crates.
 particles_component = { workspace = true }
+# The pool setting: the pass's, and the scene join's that matches it.
+helio = { workspace = true }
+helio-pass-corona = { workspace = true }
+helio-scene-join = { workspace = true }
+engine_state = { workspace = true }
+pulsar_settings = { workspace = true }
+wgpu = { workspace = true }
 # The engine seams the plugin registers into.
 engine_backend = { path = "../../../crates/core/engine_backend", default-features = false, features = ["render"] }
 pulsar_world_registry = { workspace = true }
@@ -30,12 +37,8 @@ pulsar_world_registry = { workspace = true }
 [dev-dependencies]
 # The moved test: the join places emitters at their owners and gives them
 # their pool ranges (GPU).
-helio = { workspace = true }
 helio-core = { workspace = true }
-helio-pass-corona = { workspace = true }
-helio-scene-join = { workspace = true }
 pulsar_scenedb = { workspace = true }
-wgpu = { workspace = true }
 bytemuck = { workspace = true }
 glam = { workspace = true }
 pollster = "=0.4.0"

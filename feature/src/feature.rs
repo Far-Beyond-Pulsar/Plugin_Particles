@@ -31,6 +31,13 @@ impl Feature for CoronaFeature {
                         build.env.queue,
                         build.env.camera_buffer,
                         build.env.scene_format(),
+                    )
+                    .with_settings(
+                        build
+                            .env
+                            .setting::<crate::ParticleSettings>()
+                            .copied()
+                            .unwrap_or_default(),
                     );
                     build.graph.add_pass(Box::new(pass));
                     Ok(())

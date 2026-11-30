@@ -42,13 +42,14 @@ use pulsar_scenedb::gpu::BufferKey;
 
 pub mod components;
 pub mod gpu_types;
+mod settings;
+pub use settings::{ParticleSettings, PARTICLES};
 pub use components::CoronaEmitterRow;
 pub use components::CORONA_EMITTERS;
 pub use gpu_types::*;
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-const DEFAULT_MAX_PARTICLES: u32 = crate::CORONA_MAX_PARTICLES;
 /// Emitter rows the pass reads (see the module doc's pool).
 const MAX_EMITTERS: u32 = crate::CORONA_MAX_EMITTERS;
 const WG: u32 = 256;
@@ -160,6 +161,8 @@ pub struct CoronaPass {
 
     // ── State ────────────────────────────────────────────────────────────────
     max_particles: u32,
+    /// The host's pool size (`with_settings`).
+    settings: ParticleSettings,
     emitter_count: u32,
     #[allow(dead_code)]
     max_sort_steps: u32, // capacity of sort_steps_buf in step count
@@ -231,6 +234,13 @@ impl CoronaPass {
         self.draw_slots = pool.draw_slots;
         self.max_particles = capacity;
         self.bg_key = None;
+    }
+
+    /// The pass with the host's particle settings: its pool's size, which the
+    /// scene's join allocates the emitters' ranges from too.
+    pub fn with_settings(mut self, settings: ParticleSettings) -> Self {
+        self.settings = settings;
+        self
     }
 
     pub fn new(
@@ -572,6 +582,7 @@ impl CoronaPass {
             draw_slots,
             bg_key,
             max_particles: 1,
+            settings: ParticleSettings::default(),
             emitter_count: 0,
             max_sort_steps,
             particles_origin: glam::DVec3::ZERO,
@@ -955,8 +966,9 @@ impl RenderPass for CoronaPass {
             .map_or(0, |handle| {
                 (handle.buffer.size() / emitter_bytes).min(u64::from(MAX_EMITTERS)) as u32
             });
-        if self.max_particles != DEFAULT_MAX_PARTICLES {
-            self.set_pool_capacity(ctx.device, DEFAULT_MAX_PARTICLES);
+        let pool = self.settings.pool_on(ctx.device);
+        if self.max_particles != pool {
+            self.set_pool_capacity(ctx.device, pool);
             // A fresh pool holds no particles: emission restarts.
             ctx.write_buffer(
                 &self.spawn_cursor_buf,
