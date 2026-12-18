@@ -8,7 +8,7 @@ use std::sync::Arc;
 // The plugin as a game links it: its root, with every registration.
 use particles_plugin as _;
 
-use engine_backend::scene::{SceneWorldExt, SpawnObject, Transform, Visibility, attachments};
+use engine_backend::scene::{SceneWorldExt, SpawnObject, Transform, TransformValue, Visibility, attachments};
 use helio_core::ENTITY_GENERATIONS_KEY;
 use helio_scene_join::{
     BufferHandle, BufferKey, SceneBufferProjection, SceneDerivation, SceneDerivationContext,
@@ -124,10 +124,10 @@ fn place(scene: &mut SceneDb, name: &str, transform: Transform) -> Entity {
 }
 
 fn at(position: [f64; 3]) -> Transform {
-    Transform {
+    Transform::new(TransformValue {
         position,
-        ..Transform::default()
-    }
+        ..TransformValue::default()
+    })
 }
 
 /// Particle emitters (#1059): an enabled emitter of a visible owner becomes
