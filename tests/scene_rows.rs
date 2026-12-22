@@ -40,6 +40,8 @@ struct Join {
 
 impl Join {
     fn run(&mut self, scene: &mut SceneDb) -> SceneBufferProjection {
+        // As the renderer does before it flushes (hidden rows).
+        engine_backend::scene::shown::publish(&mut scene.world);
         scene.step();
         let mirror = scene.world.gpu_mirror().expect("mirror attached").clone();
         let mut inputs = SceneBufferProjection::from_store_all(mirror.store());
