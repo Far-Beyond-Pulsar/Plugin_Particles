@@ -1,6 +1,7 @@
 //! The effect editor's panel: the emitters on the left, the chosen one's
 //! properties in the shared inspector on the right.
 
+use rust_i18n::t;
 use std::any::Any;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -108,7 +109,7 @@ impl ParticleEffectEditor {
         let cards = self.emitter().map(|emitter| CardDesc {
             key: CARD.to_owned(),
             title: match emitter.name.as_str() {
-                "" => "Emitter".to_owned(),
+                "" => t!("Particles.Panel.Emitter").to_string(),
                 name => name.to_owned(),
             },
             props: self
@@ -277,12 +278,12 @@ impl ParticleEffectEditor {
             .child(
                 Button::new("save-effect")
                     .icon(IconName::FloppyDisk)
-                    .label("Save")
+                    .label(t!("Particles.Button.Save").to_string())
                     .small()
                     .when(dirty, |button| button.primary())
                     .when(!dirty, |button| button.ghost())
                     .disabled(!readable)
-                    .tooltip("Save (Ctrl+S). Open levels playing it show the saved effect")
+                    .tooltip(t!("Particles.Button.SaveTooltip").to_string())
                     .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
             )
             .child(
@@ -291,7 +292,7 @@ impl ParticleEffectEditor {
                     .ghost()
                     .small()
                     .disabled(!self.document.can_undo())
-                    .tooltip("Undo (Ctrl+Z)")
+                    .tooltip(t!("Particles.Button.Undo").to_string())
                     .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
             )
             .child(
@@ -300,7 +301,7 @@ impl ParticleEffectEditor {
                     .ghost()
                     .small()
                     .disabled(!self.document.can_redo())
-                    .tooltip("Redo (Ctrl+Shift+Z)")
+                    .tooltip(t!("Particles.Button.Redo").to_string())
                     .on_click(cx.listener(|this, _, _, cx| this.redo(cx))),
             )
     }
@@ -308,10 +309,8 @@ impl ParticleEffectEditor {
     /// A line under the toolbar when the file has a problem.
     fn problem(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let text = match (self.document.unreadable(), self.document.save_error()) {
-            (Some(error), _) => {
-                format!("This file could not be read, and is left as it is: {error}")
-            }
-            (None, Some(error)) => format!("Could not save: {error}"),
+            (Some(error), _) => t!("Particles.Error.Unreadable", error = error).to_string(),
+            (None, Some(error)) => t!("Particles.Error.Save", error = error).to_string(),
             (None, None) => return None,
         };
         Some(
@@ -331,10 +330,11 @@ impl ParticleEffectEditor {
         &self,
         action: ListAction,
         icon: IconName,
-        tooltip: &'static str,
+        id: &'static str,
+        tooltip: String,
         cx: &mut Context<Self>,
     ) -> Button {
-        Button::new(tooltip)
+        Button::new(id)
             .icon(icon)
             .ghost()
             .xsmall()
@@ -345,15 +345,40 @@ impl ParticleEffectEditor {
 
     fn emitter_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let actions = [
-            (ListAction::Add, IconName::Plus, "Add emitter"),
-            (ListAction::Duplicate, IconName::Copy, "Duplicate emitter"),
-            (ListAction::Up, IconName::ArrowUp, "Move emitter up"),
-            (ListAction::Down, IconName::ArrowDown, "Move emitter down"),
-            (ListAction::Remove, IconName::Trash, "Remove emitter"),
+            (
+                ListAction::Add,
+                IconName::Plus,
+                "Add emitter",
+                t!("Particles.List.Add").to_string(),
+            ),
+            (
+                ListAction::Duplicate,
+                IconName::Copy,
+                "Duplicate emitter",
+                t!("Particles.List.Duplicate").to_string(),
+            ),
+            (
+                ListAction::Up,
+                IconName::ArrowUp,
+                "Move emitter up",
+                t!("Particles.List.MoveUp").to_string(),
+            ),
+            (
+                ListAction::Down,
+                IconName::ArrowDown,
+                "Move emitter down",
+                t!("Particles.List.MoveDown").to_string(),
+            ),
+            (
+                ListAction::Remove,
+                IconName::Trash,
+                "Remove emitter",
+                t!("Particles.List.Remove").to_string(),
+            ),
         ];
         let buttons: Vec<Button> = actions
             .into_iter()
-            .map(|(action, icon, tooltip)| self.list_button(action, icon, tooltip, cx))
+            .map(|(action, icon, id, tooltip)| self.list_button(action, icon, id, tooltip, cx))
             .collect();
         let rows: Vec<_> =
             self.document
@@ -384,7 +409,7 @@ impl ParticleEffectEditor {
                                 })
                                 .ghost()
                                 .xsmall()
-                                .tooltip("Turn this emitter on or off")
+                                .tooltip(t!("Particles.List.Toggle").to_string())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.toggle(at, cx);
@@ -392,7 +417,9 @@ impl ParticleEffectEditor {
                         )
                         .child(div().flex_1().min_w_0().truncate().child(
                             match emitter.name.as_str() {
-                                "" => format!("Emitter {}", at + 1),
+                                "" => {
+                                    t!("Particles.Panel.EmitterNumber", number = at + 1).to_string()
+                                }
                                 name => name.to_owned(),
                             },
                         ))
@@ -412,7 +439,12 @@ impl ParticleEffectEditor {
                     .py_1()
                     .items_center()
                     .justify_between()
-                    .child(div().text_sm().font_semibold().child("Emitters"))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .child(t!("Particles.Panel.Emitters").to_string()),
+                    )
                     .child(h_flex().children(buttons)),
             )
             .children(rows)
@@ -473,7 +505,7 @@ impl Panel for ParticleEffectEditor {
 
     fn title(&self, _window: &Window, cx: &App) -> AnyElement {
         self.tab_name(cx)
-            .unwrap_or_else(|| "Particle Effect".into())
+            .unwrap_or_else(|| t!("Particles.Panel.Effect").to_string().into())
             .into_any_element()
     }
 }
@@ -489,7 +521,7 @@ impl Render for ParticleEffectEditor {
                 .p_3()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
-                .child("An effect plays its emitters together. Add one to start.")
+                .child(t!("Particles.Panel.Empty").to_string())
                 .into_any_element(),
         };
         v_flex()

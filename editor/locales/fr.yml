@@ -1,0 +1,20 @@
+# particles plugin, effect editor UI - fr
+
+Particles.Panel.Emitter: Émetteur
+Particles.Button.Save: Enregistrer
+Particles.Button.SaveTooltip: Enregistrer (Ctrl+S). Les niveaux ouverts qui le jouent affichent l'effet enregistré
+Particles.Button.Undo: Annuler (Ctrl+Z)
+Particles.Button.Redo: Rétablir (Ctrl+Maj+Z)
+Particles.Error.Unreadable: "Ce fichier n'a pas pu être lu et reste tel quel : %{error}"
+Particles.Error.Save: "Impossible d'enregistrer : %{error}"
+Particles.List.Add: Ajouter un émetteur
+Particles.List.Duplicate: Dupliquer l'émetteur
+Particles.List.MoveUp: Monter l'émetteur
+Particles.List.MoveDown: Descendre l'émetteur
+Particles.List.Remove: Retirer l'émetteur
+Particles.List.Toggle: Activer ou désactiver cet émetteur
+Particles.Panel.EmitterNumber: Émetteur %{number}
+Particles.Panel.Emitters: Émetteurs
+Particles.Panel.Effect: Effet de particules
+Particles.Panel.Empty: Un effet joue ses émetteurs ensemble. Ajoutez-en un pour commencer.
+Particles.History.Toggle: Activer ou désactiver l'émetteur

@@ -1,0 +1,20 @@
+# particles plugin, effect editor UI - en
+
+Particles.Panel.Emitter: Emitter
+Particles.Button.Save: Save
+Particles.Button.SaveTooltip: Save (Ctrl+S). Open levels playing it show the saved effect
+Particles.Button.Undo: Undo (Ctrl+Z)
+Particles.Button.Redo: Redo (Ctrl+Shift+Z)
+Particles.Error.Unreadable: "This file could not be read, and is left as it is: %{error}"
+Particles.Error.Save: "Could not save: %{error}"
+Particles.List.Add: Add emitter
+Particles.List.Duplicate: Duplicate emitter
+Particles.List.MoveUp: Move emitter up
+Particles.List.MoveDown: Move emitter down
+Particles.List.Remove: Remove emitter
+Particles.List.Toggle: Turn this emitter on or off
+Particles.Panel.EmitterNumber: Emitter %{number}
+Particles.Panel.Emitters: Emitters
+Particles.Panel.Effect: Particle Effect
+Particles.Panel.Empty: An effect plays its emitters together. Add one to start.
+Particles.History.Toggle: Turn emitter on or off

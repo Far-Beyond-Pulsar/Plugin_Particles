@@ -1,0 +1,20 @@
+# particles plugin, effect editor UI - ja
+
+Particles.Panel.Emitter: エミッター
+Particles.Button.Save: 保存
+Particles.Button.SaveTooltip: 保存 (Ctrl+S)。再生中の開いているレベルには保存した内容が反映されます
+Particles.Button.Undo: 元に戻す (Ctrl+Z)
+Particles.Button.Redo: やり直す (Ctrl+Shift+Z)
+Particles.Error.Unreadable: このファイルは読み込めなかったため、そのままにしてあります：%{error}
+Particles.Error.Save: 保存できませんでした：%{error}
+Particles.List.Add: エミッターを追加
+Particles.List.Duplicate: エミッターを複製
+Particles.List.MoveUp: エミッターを上へ移動
+Particles.List.MoveDown: エミッターを下へ移動
+Particles.List.Remove: エミッターを削除
+Particles.List.Toggle: このエミッターのオン／オフを切り替え
+Particles.Panel.EmitterNumber: エミッター %{number}
+Particles.Panel.Emitters: エミッター
+Particles.Panel.Effect: パーティクルエフェクト
+Particles.Panel.Empty: エフェクトはエミッターをまとめて再生します。まず1つ追加してください。
+Particles.History.Toggle: エミッターのオン／オフを切り替え
