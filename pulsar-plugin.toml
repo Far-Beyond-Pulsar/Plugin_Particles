@@ -7,7 +7,7 @@ name = "Particles"
 description = "GPU particles: effect files and their editor, the emitter component that plays them, and the renderer feature that simulates, lights and draws them (Corona)"
 enabled_by_default = true
 provides = [
-  { id = "pulsar.particles.rows", kind = "buffer", members = ["corona_emitters"] },
+  { id = "pulsar.particles.rows", kind = "buffer", members = ["corona_emitters", "particle_colliders"] },
 ]
 # Optional: with none, particles draw unlit and with the built-in sprites.
 requires = [
