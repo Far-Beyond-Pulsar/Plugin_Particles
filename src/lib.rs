@@ -2,18 +2,19 @@
 //! plugin registers everything it contributes.
 //!
 //! The plugin's other crates hold the code: `helio-pass-corona` (the
-//! feature: Corona's GPU simulation, its overlay drawer and the join that
-//! places emitters and hands out the shared particle pool),
-//! `particles_component` (the SceneDB emitter component and its row). None
-//! of them registers a contribution; this crate imports them and registers them through its
-//! [`build`], so this file and the module below are the whole list of
-//! what the plugin brings:
+//! feature: the shared particle pool, its simulation and the sorted drawer),
+//! `particles_component` (the SceneDB emitter component, the effect file and
+//! their rows) and `particles_editor` (the effect editor). None of them
+//! registers a contribution; this crate imports them and registers them
+//! through its [`build`], so this file and the modules below are the whole
+//! list of what the plugin brings:
 //!
-//! - [`runtime`]: what a game links. The component class, the Helio feature,
-//!   the scene rows and the animated content (live emitters keep a realtime
-//!   viewport drawing).
-//! - The editor (with the `editor` feature) registers nothing: the inspector
-//!   edits an emitter through its reflected properties.
+//! - [`runtime`]: what a game links. The component class, the effect asset
+//!   with its reload, the Helio feature, the scene rows and the animated
+//!   content (live emitters keep a realtime viewport drawing).
+//! - `examples`: the example effects, read-only files of the plugin's folder.
+//! - `editor` (with the `editor` feature): the `.particles` file type, how it
+//!   is packaged, and its editor.
 //!
 //! Every registration names this crate as its origin
 //! (`p.origin()`), so the plugin gate skips all of them while
@@ -28,20 +29,19 @@ pulsar_plugins::installed!("pulsar-plugin.toml", build);
 
 /// Everything the plugin registers.
 pub fn build(p: &mut pulsar_plugins::PluginBuilder) {
-    // The icon the editor shows beside this plugin (Extensions window).
-    #[cfg(feature = "editor")]
-    p.add(pulsar_plugins::PluginIcon {
-        origin: p.origin(),
-        format: pulsar_plugins::IconFormat::Png,
-        bytes: include_bytes!("../icon.png"),
-    });
     runtime::build(p);
+    examples::build(p);
+    #[cfg(feature = "editor")]
+    editor::build(p);
 }
 
 pub use particles_component;
 
-mod pool;
+mod examples;
 pub mod runtime;
+
+#[cfg(feature = "editor")]
+mod editor;
 
 // The plugin as a library of its own, loaded by the editor from `plugins/editor`
 // (`cargo build -p <this package> --release --features dll`).

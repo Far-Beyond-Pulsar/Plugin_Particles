@@ -1,6 +1,6 @@
 # Plugin_Particles
 
-`pulsar.particles`: gPU particle emitters: their component, rows and the renderer feature that simulates and draws them (Corona).
+`pulsar.particles`: GPU particles: effect files and their editor, the emitter component that plays them, and the renderer feature that simulates, lights and draws them (Corona).
 Pulsar-Native vendors this repository at `plugins/vendor/particles`; it builds only
 inside a Pulsar-Native checkout (see `README.md`).
 
@@ -29,8 +29,8 @@ rather than copying rules here.
 ## Key commands (from the Pulsar-Native root)
 
 ```
-cargo check -p particles_component -p particles_plugin -p particles-examples -p helio-pass-corona --tests
-cargo test -p particles_component -p helio-pass-corona
+cargo check -p particles_component -p particles_plugin -p particles_editor -p particles-examples -p helio-pass-corona --tests
+cargo test -p particles_component -p particles_editor -p particles_plugin -p helio-pass-corona
 cargo test -p one_owner          every concept has one owner (scans this plugin)
 cargo test -p installed_plugins  the installed set and absent plugins
 ```

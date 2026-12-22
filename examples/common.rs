@@ -265,7 +265,7 @@ pub fn spawn_material(
 // `helio_light_host::LightComponent` — not as example-local structs or
 // entries in a Helio-owned `Vec`/arena. Each is `#[derive(SceneStore)]` +
 // `#[gpu(layout = packed, ...)]`, exactly like the already-shipped
-// `CoronaEmitterComponent`: the pass that consumes a kind
+// `PlacedParticles` below: the pass that consumes a kind
 // of scene content owns its schema and its generated GPU buffer, and a World
 // row is the only authoritative record of "this exists."
 //
@@ -377,50 +377,33 @@ pub fn spawn_light(world: &mut World, light: GpuLight) -> Entity {
     entity
 }
 
-/// Spawn a corona particle emitter into `slot`.
-///
-/// `slot` selects the range of `helio_pass_corona`'s shared particle pool
-/// this emitter owns: `CORONA_MAX_PARTICLES_PER_EMITTER` particles from
-/// `slot` times that (the engine's environment join allocates ranges by
-/// each emitter's size instead; this demo has no join) — the caller is
-/// responsible for giving each simultaneously-live emitter its own slot.
-/// `emitter.particle_count`/`particle_offset` are overwritten to fit that
-/// slot; `spawn_cursor` is left at whatever `emitter` carries (normally
-/// `0` for a new emitter) since the pass owns advancing it from here via its
-/// own transient `spawn_cursor_buf`, never through this SceneDB row again.
-pub fn spawn_corona_emitter(
-    world: &mut World,
-    slot: u32,
-    emitter: helio_pass_corona::GpuCoronaEmitter,
-) -> Entity {
+/// Spawns a particle effect at `position`, playing `emitters`.
+pub fn spawn_effect(world: &mut World, position: [f32; 3], emitters: &[ParticleEmitter]) -> Entity {
     let entity = world.spawn();
-    world.insert(entity, corona_component_for_slot(slot, emitter));
+    let mut placed = helio_pass_corona::ParticleInstanceRow {
+        flags: instance_flags::LIVE | instance_flags::SPAWNING,
+        size_scale: 1.0,
+        tint: [1.0; 4],
+        textures: [helio_pass_corona::NO_TEXTURE; helio_pass_corona::PARTICLE_EFFECT_EMITTERS],
+        row: entity.index(),
+        generation: 1,
+        ..bytemuck::Zeroable::zeroed()
+    };
+    for (i, (axis, at)) in placed.axes.iter_mut().zip(position).enumerate() {
+        axis[i] = 1.0;
+        axis[3] = at;
+    }
+    let rows = emitters.iter().map(ParticleEmitter::to_row).collect();
+    world.insert(entity, PlayedEmittersRow::playing(rows));
+    world.insert(entity, PlacedParticles::from(placed));
     entity
 }
 
-/// Update a previously spawned corona emitter's authored parameters (e.g. a
-/// moving emitter's transform). Never touches `spawn_cursor` in the GPU's
-/// own transient buffer -- see `spawn_corona_emitter`'s doc.
-pub fn update_corona_emitter(
-    world: &mut World,
-    entity: Entity,
-    slot: u32,
-    emitter: helio_pass_corona::GpuCoronaEmitter,
-) {
-    if let Some(mut existing) = world.get_mut::<CoronaEmitterComponent>(entity) {
-        *existing = corona_component_for_slot(slot, emitter);
+/// Plays the effect of `entity` again from its start.
+pub fn restart_effect(world: &mut World, entity: Entity) {
+    if let Some(mut placed) = world.get_mut::<PlacedParticles>(entity) {
+        placed.restarts += 1;
     }
-}
-
-fn corona_component_for_slot(
-    slot: u32,
-    mut emitter: helio_pass_corona::GpuCoronaEmitter,
-) -> CoronaEmitterComponent {
-    emitter.particle_count = emitter
-        .particle_count
-        .min(helio_pass_corona::CORONA_MAX_PARTICLES_PER_EMITTER);
-    emitter.particle_offset = slot * helio_pass_corona::CORONA_MAX_PARTICLES_PER_EMITTER;
-    CoronaEmitterComponent::from(helio_pass_corona::CoronaEmitterRow::from(emitter))
 }
 
 pub fn plane_mesh(center: [f32; 3], half_extent: f32) -> MeshUpload {
@@ -474,6 +457,8 @@ pub fn preset() -> helio_presets::PresetGraph {
 
 // The plugin's rows as standalone hosts author them (contract rows, as
 // `helio_components` does for Helio's own kinds).
+use helio_pass_corona::instance_flags;
+use particles_component::{ParticleEmitter, PlayedEmittersRow};
 use pulsar_scenedb_derive::SceneStore;
 
 /// Ties a component to its contract row: same size, every field at the same
@@ -527,49 +512,34 @@ macro_rules! same_layout {
     };
 }
 
-/// The authored Corona emitter record. The pass owns the schema; SceneDB owns
-/// its packed CPU column and GPU projection.
+/// A placed effect. In the engine the plugin's row join writes this row from
+/// the authored component and its owner; a standalone host has no join and
+/// places it itself.
 #[derive(SceneStore, bytemuck::Pod, bytemuck::Zeroable, Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 #[gpu(layout = packed, buffer = "corona_emitters")]
-pub struct CoronaEmitterComponent {
+pub struct PlacedParticles {
     #[gpu]
-    pub transform: [[f32; 4]; 4],
+    pub flags: u32,
     #[gpu]
-    pub emit_params: [f32; 4],
+    pub burst_total: u32,
     #[gpu]
-    pub size_params: [f32; 4],
+    pub restarts: u32,
     #[gpu]
-    pub start_color: [f32; 4],
+    pub size_scale: f32,
     #[gpu]
-    pub end_color: [f32; 4],
+    pub tint: [f32; 4],
     #[gpu]
-    pub velocity: [f32; 4],
+    pub textures: [u32; 8],
     #[gpu]
-    pub velocity_variation: [f32; 4],
+    pub axes: [[f32; 4]; 3],
     #[gpu]
-    pub extras: [f32; 4],
+    pub row: u32,
     #[gpu]
-    pub texture_index: i32,
+    pub generation: u32,
     #[gpu]
-    pub particle_offset: u32,
+    pub hidden: u32,
     #[gpu]
-    pub particle_count: u32,
-    #[gpu]
-    pub spawn_cursor: u32,
-    #[gpu]
-    pub _pad: [f32; 12],
+    pub _pad: u32,
 }
-same_layout!(CoronaEmitterComponent, helio_pass_corona::CoronaEmitterRow, helio_pass_corona::CORONA_EMITTERS, "corona_emitters"; transform, emit_params, size_params, start_color, end_color, velocity, velocity_variation, extras, texture_index, particle_offset, particle_count, spawn_cursor, _pad);
-
-impl From<helio_pass_corona::GpuCoronaEmitter> for CoronaEmitterComponent {
-    fn from(value: helio_pass_corona::GpuCoronaEmitter) -> Self {
-        helio_pass_corona::CoronaEmitterRow::from(value).into()
-    }
-}
-
-impl From<CoronaEmitterComponent> for helio_pass_corona::GpuCoronaEmitter {
-    fn from(value: CoronaEmitterComponent) -> Self {
-        helio_pass_corona::CoronaEmitterRow::from(value).into()
-    }
-}
+same_layout!(PlacedParticles, helio_pass_corona::ParticleInstanceRow, helio_pass_corona::CORONA_EMITTERS, "corona_emitters"; flags, burst_total, restarts, size_scale, tint, textures, axes, row, generation, hidden, _pad);

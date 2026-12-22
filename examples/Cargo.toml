@@ -3,7 +3,7 @@ name = "particles-examples"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "The particles plugin's standalone hosts on Helio: the Corona particle demo"
+description = "The particles plugin's standalone hosts on Helio: the example effects side by side"
 
 [features]
 # `#[derive(SceneStore)]` (the plugin's rows in `common.rs`) checks the
@@ -31,6 +31,8 @@ helio-core = { workspace = true }
 helio-feature-api = { workspace = true }
 helio-mesh-api = { workspace = true }
 helio-pass-corona = { workspace = true }
+# What the demo plays: the plugin's own example effects.
+particles_component = { workspace = true }
 helio-pass-forward-lit = { workspace = true }
 helio-pass-gi = { workspace = true }
 helio-pass-sky = { workspace = true, features = ["host-rows"] }

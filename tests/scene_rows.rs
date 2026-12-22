@@ -1,18 +1,24 @@
-//! The plugin's join over the engine's rows: particle emitters, authored as
-//! component instances, reach the rows the plugin's passes read. Placement
-//! and gating are read back from the join's outputs. Needs a GPU adapter
-//! (lavapipe works); skips without one.
+//! The plugin's rows as its passes read them: particle emitters, authored as
+//! component instances, placed at their owners by the join, with the emitters
+//! each one plays from its own fields or its effect file. Read back from the
+//! GPU. Needs a GPU adapter (lavapipe works); skips without one.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 // The plugin as a game links it: its root, with every registration.
 use particles_plugin as _;
 
-use engine_backend::scene::{SceneWorldExt, SpawnObject, Transform, TransformValue, Visibility, attachments};
+use engine_backend::scene::{
+    SceneWorldExt, SpawnObject, Transform, TransformValue, Visibility, attachments,
+};
 use helio_core::ENTITY_GENERATIONS_KEY;
+use helio_pass_corona::{
+    NO_TEXTURE, PENDING_TEXTURE, ParticleEmitterRow, ParticleInstanceRow, instance_flags,
+};
 use helio_scene_join::{
     BufferHandle, BufferKey, SceneBufferProjection, SceneDerivation, SceneDerivationContext,
 };
+use particles_component::ParticleEmitterComponent;
 use pulsar_scenedb::{Entity, SceneDb};
 
 fn device() -> Option<(Arc<wgpu::Device>, Arc<wgpu::Queue>)> {
@@ -34,16 +40,6 @@ struct Join {
 
 impl Join {
     fn run(&mut self, scene: &mut SceneDb) -> SceneBufferProjection {
-        self.run_after(scene, None)
-    }
-
-    /// Run the join after `before` (the scene join, whose lights the water
-    /// rows read), as the renderer orders them.
-    fn run_after(
-        &mut self,
-        scene: &mut SceneDb,
-        before: Option<&mut Box<dyn SceneDerivation>>,
-    ) -> SceneBufferProjection {
         scene.step();
         let mirror = scene.world.gpu_mirror().expect("mirror attached").clone();
         let mut inputs = SceneBufferProjection::from_store_all(mirror.store());
@@ -61,20 +57,6 @@ impl Join {
             },
         );
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        if let Some(before) = before {
-            let output = before.derive(
-                &SceneDerivationContext {
-                    device: &self.device,
-                    queue: &self.queue,
-                    inputs: &inputs,
-                    world_origin: glam::DVec3::ZERO,
-                },
-                &mut encoder,
-            );
-            for (key, handle) in output.buffers {
-                inputs.insert(key, handle);
-            }
-        }
         let output = self.join.derive(
             &SceneDerivationContext {
                 device: &self.device,
@@ -130,195 +112,233 @@ fn at(position: [f64; 3]) -> Transform {
     })
 }
 
-/// Particle emitters (#1059): an enabled emitter of a visible owner becomes
-/// a Corona emitter row, packed into the leading rows, placed at its owner
-/// and given its own range of the shared particle pool, sized by its
-/// `max_particles`; the ranges are disjoint and aligned, a full pool clamps
-/// the last ones, and hidden owners or disabled instances give theirs up.
-#[test]
-fn particle_emitters_take_disjoint_ranges_of_the_particle_pool() {
-    use helio_pass_corona::{
-        CORONA_MAX_EMITTERS as MAX_CORONA_EMITTERS, CORONA_MAX_PARTICLES as CORONA_POOL_PARTICLES,
-        CORONA_RANGE_ALIGNMENT,
-    };
-    use particles_component::{CoronaEmitterSourceRow, ParticleEmitterComponent};
-    let Some((device, queue)) = device() else {
-        eprintln!("skipping: no GPU adapter available");
-        return;
-    };
-    let mut scene = SceneDb::new();
-    let emitter = |scene: &mut SceneDb, name: &str, x: f64, max_particles: u32| {
-        let owner = place(scene, name, at([x, 2.0, -1.0]));
-        let emitter = ParticleEmitterComponent {
-            max_particles,
-            ..Default::default()
-        };
-        let instance =
-            pulsar_world_registry::attach_value(&mut scene.world, owner, emitter).unwrap();
-        (owner, instance)
-    };
-    let (a, _) = emitter(&mut scene, "a", 1.0, 300);
-    let (_, b) = emitter(&mut scene, "b", 2.0, 1000);
-    let (_, c) = emitter(&mut scene, "c", 3.0, 1);
-
-    engine_backend::scene::ensure_gpu_mirror(&mut scene, Arc::clone(&device), Arc::clone(&queue));
-    let mut join = Join {
-        join: engine_backend::scene::environment_join(&device),
-        device,
-        queue,
-    };
-    // Placed rows by their owner's X: (offset, count).
-    let ranges = |join: &Join, out: &SceneBufferProjection| {
-        let rows: Vec<CoronaEmitterSourceRow> = join.read(out, "corona_emitters");
-        assert_eq!(rows.len(), MAX_CORONA_EMITTERS as usize);
-        let mut placed = Vec::new();
-        for (slot, row) in rows.iter().enumerate() {
-            if row.motion[11] == 0.0 {
-                assert!(
-                    rows[slot..].iter().all(|row| row.motion[11] == 0.0),
-                    "placed rows are packed into the leading rows"
-                );
-                break;
-            }
-            // Placed at the owner: its translation and scale.
-            assert_eq!(&row.transform[12..16], &[row.transform[12], 2.0, -1.0, 1.0]);
-            assert_eq!(row.transform[0], 1.0);
-            // The emitter's identity: its source row + 1.
-            assert_ne!(row.range[3], 0);
-            assert!(
-                rows[..slot]
-                    .iter()
-                    .all(|other| other.range[3] != row.range[3]),
-                "identities are distinct"
-            );
-            placed.push((row.transform[12], row.range[1], row.range[2]));
-        }
-        placed
-    };
-    let disjoint = |placed: &[(f32, u32, u32)]| {
-        for (i, &(_, offset, count)) in placed.iter().enumerate() {
-            assert_eq!(offset % CORONA_RANGE_ALIGNMENT, 0, "aligned: {placed:?}");
-            assert!(
-                offset + count <= CORONA_POOL_PARTICLES,
-                "in the pool: {placed:?}"
-            );
-            for &(_, other, other_count) in &placed[i + 1..] {
-                assert!(
-                    offset + count <= other || other + other_count <= offset,
-                    "overlapping ranges: {placed:?}"
-                );
-            }
-        }
-    };
-
-    let out = join.run(&mut scene);
-    let placed = ranges(&join, &out);
-    assert_eq!(
-        placed,
-        vec![(1.0, 0, 300), (2.0, 512, 1000), (3.0, 1536, 1)]
-    );
-    disjoint(&placed);
-
-    // A hidden owner and a disabled instance give their ranges up; the
-    // others pack down.
-    scene.world.get_mut::<Visibility>(a).unwrap().visible = false;
-    attachments::set_enabled(&mut scene.world, c, false);
-    let out = join.run(&mut scene);
-    assert_eq!(ranges(&join, &out), vec![(2.0, 0, 1000)]);
-    attachments::set_enabled(&mut scene.world, b, false);
-    let out = join.run(&mut scene);
-    assert_eq!(ranges(&join, &out), Vec::new());
-    scene.world.get_mut::<Visibility>(a).unwrap().visible = true;
-    attachments::set_enabled(&mut scene.world, b, true);
-    attachments::set_enabled(&mut scene.world, c, true);
-
-    // A full pool: the most one emitter may request, five times over
-    // (with the three above), clamps the last ranges to what is left.
-    let largest = 262_144; // helio_pass_corona::CORONA_MAX_PARTICLES_PER_EMITTER
-    for x in 4..9 {
-        emitter(&mut scene, "large", f64::from(x), largest);
-    }
-    let out = join.run(&mut scene);
-    let placed = ranges(&join, &out);
-    assert_eq!(placed.len(), 8);
-    disjoint(&placed);
-    let total: u32 = placed.iter().map(|range| range.2).sum();
-    assert!(total <= CORONA_POOL_PARTICLES);
-    assert_eq!(placed[3].2, largest);
-    let last = placed[7];
-    assert_eq!(
-        last.2, 0,
-        "nothing is left for the last emitter: {placed:?}"
-    );
+/// The placed rows, in their order.
+fn placed(join: &Join, out: &SceneBufferProjection) -> Vec<ParticleInstanceRow> {
+    let rows: Vec<ParticleInstanceRow> = join.read(out, "corona_emitters");
+    let count = rows.iter().take_while(|row| row.flags != 0).count();
     assert!(
-        placed[6].2 < largest && placed[6].2 > 0,
-        "the one that reaches the end is clamped to it: {placed:?}"
+        rows[count..].iter().all(|row| row.flags == 0),
+        "placed rows are packed into the leading rows"
     );
+    rows[..count].to_vec()
 }
 
-/// The project's particle pool is what the scene's join allocates from: a
-/// smaller pool clamps the ranges to it, and a change applies to a scene
-/// already being derived.
+/// The emitters the component at `row` plays.
+fn played(join: &Join, out: &SceneBufferProjection, row: u32) -> (u32, Vec<ParticleEmitterRow>) {
+    let handles: Vec<[u32; 2]> = join.read(out, helio_pass_corona::PARTICLE_EMITTERS_HANDLES);
+    let pool: Vec<ParticleEmitterRow> = join.read(out, helio_pass_corona::PARTICLE_EMITTERS_BUFFER);
+    let [first, count] = handles[row as usize];
+    (
+        first,
+        pool[first as usize..(first + count) as usize].to_vec(),
+    )
+}
+
+/// One test at a time holds a device (Pulsar-Native#1647).
+static SERIAL: Mutex<()> = Mutex::new(());
+
+struct Scene {
+    db: SceneDb,
+    join: Join,
+    /// Let go after the device.
+    _serial: MutexGuard<'static, ()>,
+}
+
+impl Scene {
+    fn new() -> Option<Self> {
+        let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((device, queue)) = device() else {
+            eprintln!("skipping: no GPU adapter available");
+            return None;
+        };
+        let mut db = SceneDb::new();
+        engine_backend::scene::ensure_gpu_mirror(&mut db, Arc::clone(&device), Arc::clone(&queue));
+        let join = Join {
+            join: engine_backend::scene::environment_join(&device),
+            device,
+            queue,
+        };
+        Some(Self {
+            db,
+            join,
+            _serial: serial,
+        })
+    }
+
+    fn emitter(&mut self, x: f64, emitter: ParticleEmitterComponent) -> (Entity, Entity) {
+        let owner = place(&mut self.db, "emitter", at([x, 2.0, -1.0]));
+        let instance =
+            pulsar_world_registry::attach_value(&mut self.db.world, owner, emitter).unwrap();
+        (owner, instance)
+    }
+
+    fn placed(&mut self) -> (SceneBufferProjection, Vec<ParticleInstanceRow>) {
+        let out = self.join.run(&mut self.db);
+        let rows = placed(&self.join, &out);
+        (out, rows)
+    }
+}
+
+/// An enabled component is placed at its owner under an identity that stays
+/// its own; a hidden owner's stays placed and says so, so the pass keeps what
+/// it knows of it; a disabled one is not placed.
 #[test]
-fn the_projects_particle_pool_bounds_the_emitters_ranges() {
-    use engine_state::settings::{global_config, NS_PROJECT};
-    use particles_component::{CoronaEmitterSourceRow, ParticleEmitterComponent};
-    let Some((device, queue)) = device() else {
-        eprintln!("skipping: no GPU adapter available");
+fn components_are_placed_at_their_owners_under_their_own_identity() {
+    let Some(mut scene) = Scene::new() else {
         return;
     };
-    pulsar_settings::register_all_settings(global_config());
-    let pool_setting = |value: &str| {
-        global_config()
-            .owner_handle(NS_PROJECT, "particles")
-            .expect("the plugin registers its settings")
-            .set("max_particles", value.to_string())
-            .unwrap();
-    };
-    let _restore = RestorePool;
-    let mut scene = SceneDb::new();
-    for x in 0..2 {
-        let owner = place(&mut scene, "emitter", at([f64::from(x), 0.0, 0.0]));
-        let emitter = ParticleEmitterComponent {
-            max_particles: 65_536,
+    let (a, _) = scene.emitter(1.0, ParticleEmitterComponent::default());
+    let (_, b) = scene.emitter(
+        2.0,
+        ParticleEmitterComponent {
+            emitting: false,
+            burst_total: 12,
+            effect_scale: 3.0,
             ..Default::default()
-        };
-        pulsar_world_registry::attach_value(&mut scene.world, owner, emitter).unwrap();
-    }
-    engine_backend::scene::ensure_gpu_mirror(&mut scene, Arc::clone(&device), Arc::clone(&queue));
-    let mut join = Join {
-        join: engine_backend::scene::environment_join(&device),
-        device,
-        queue,
-    };
-    let counts = |join: &mut Join, scene: &mut SceneDb| {
-        let out = join.run(scene);
-        let rows: Vec<CoronaEmitterSourceRow> = join.read(&out, "corona_emitters");
-        let mut counts: Vec<u32> = rows
-            .iter()
-            .filter(|row| row.motion[11] != 0.0)
-            .map(|row| row.range[2])
-            .collect();
-        counts.sort_unstable();
-        counts
-    };
+        },
+    );
 
-    assert_eq!(counts(&mut join, &mut scene), vec![65_536, 65_536]);
-    // One emitter's worth of pool: the second gets nothing, in the same scene.
-    pool_setting("65536");
-    assert_eq!(counts(&mut join, &mut scene), vec![0, 65_536]);
-    pool_setting("262144");
-    assert_eq!(counts(&mut join, &mut scene), vec![65_536, 65_536]);
+    let (_, rows) = scene.placed();
+    assert_eq!(rows.len(), 2);
+    let at = |row: &ParticleInstanceRow| [row.axes[0][3], row.axes[1][3], row.axes[2][3]];
+    assert_eq!(at(&rows[0]), [1.0, 2.0, -1.0]);
+    assert_eq!(at(&rows[1]), [2.0, 2.0, -1.0]);
+    assert_eq!(rows[0].axes.map(|axis| axis[0]), [1.0, 0.0, 0.0]);
+    assert_eq!(
+        rows[0].flags,
+        instance_flags::LIVE | instance_flags::SPAWNING
+    );
+    assert_eq!(rows[1].flags, instance_flags::LIVE);
+    assert_eq!((rows[1].burst_total, rows[1].size_scale), (12, 3.0));
+    let who = |row: &ParticleInstanceRow| (row.row, row.generation);
+    assert_ne!(who(&rows[0]), who(&rows[1]));
+    assert_eq!([rows[0].hidden, rows[1].hidden], [0, 0]);
+
+    // Hidden: still there, still itself.
+    scene.db.world.get_mut::<Visibility>(a).unwrap().visible = false;
+    let (_, hidden) = scene.placed();
+    assert_eq!(hidden.len(), 2);
+    assert_ne!(hidden[0].hidden, 0);
+    assert_eq!(who(&hidden[0]), who(&rows[0]));
+
+    // Disabled: gone, and itself again when it is back.
+    attachments::set_enabled(&mut scene.db.world, b, false);
+    assert_eq!(scene.placed().1.len(), 1);
+    attachments::set_enabled(&mut scene.db.world, b, true);
+    assert_eq!(who(&scene.placed().1[1]), who(&rows[1]));
 }
 
-/// Puts the pool setting back: the config is the process's.
-struct RestorePool;
+/// Components playing the same emitters share one copy of them on the GPU;
+/// what scripts do to one does not split it off, an edit does.
+#[test]
+fn components_playing_the_same_share_its_emitters() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let (_, a) = scene.emitter(1.0, ParticleEmitterComponent::default());
+    let (_, b) = scene.emitter(2.0, ParticleEmitterComponent::default());
+    let (out, rows) = scene.placed();
+    let first = played(&scene.join, &out, rows[0].row);
+    assert_eq!(first, played(&scene.join, &out, rows[1].row));
+    assert_eq!(
+        first.1,
+        [ParticleEmitterComponent::default().emitter().to_row()]
+    );
 
-impl Drop for RestorePool {
-    fn drop(&mut self) {
-        use engine_state::settings::{global_config, NS_PROJECT};
-        if let Some(handle) = global_config().owner_handle(NS_PROJECT, "particles") {
-            let _ = handle.set("max_particles", "1048576".to_string());
-        }
+    scene
+        .db
+        .world
+        .get_mut::<ParticleEmitterComponent>(a)
+        .unwrap()
+        .burst_total += 5;
+    let (out, rows) = scene.placed();
+    assert_eq!(rows[0].burst_total, 5);
+    assert_eq!(first, played(&scene.join, &out, rows[0].row));
+
+    scene
+        .db
+        .world
+        .get_mut::<ParticleEmitterComponent>(b)
+        .unwrap()
+        .emit_rate = 7.0;
+    let (out, rows) = scene.placed();
+    assert_eq!(first, played(&scene.join, &out, rows[0].row));
+    assert_eq!(played(&scene.join, &out, rows[1].row).1[0].rate, 7.0);
+}
+
+/// An effect file loads off the frame, plays all its emitters with their
+/// images, plays nothing while it is not there, and reloads when it changes.
+#[test]
+fn an_effect_file_plays_all_its_emitters() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let project = tempfile::tempdir().unwrap();
+    image::save_buffer(
+        project.path().join("puff.png"),
+        &[255; 4 * 16],
+        4,
+        4,
+        image::ColorType::Rgba8,
+    )
+    .unwrap();
+    let file = project.path().join("fire.particles");
+    engine_fs::virtual_fs::write_file(
+        &file,
+        br#"{"emitters":[
+            {"name":"Flame","rate":30,"additive":1},
+            {"name":"Smoke","rate":5,"texture":"puff.png"},
+            {"name":"Lost","rate":6,"texture":"nowhere.png"}
+        ]}"#,
+    )
+    .unwrap();
+    engine_state::EngineContext::new().set_global();
+    engine_state::set_project_path(project.path().display().to_string());
+
+    let playing = |effect: &str| ParticleEmitterComponent {
+        effect: effect.into(),
+        ..Default::default()
+    };
+    scene.emitter(1.0, playing("fire.particles"));
+    scene.emitter(2.0, playing("missing.particles"));
+    let (out, rows) = scene.placed();
+    assert!(
+        played(&scene.join, &out, rows[0].row).1.is_empty(),
+        "nothing plays before the file is in"
+    );
+
+    let resolve = |scene: &mut Scene| {
+        assert!(
+            scene
+                .db
+                .world
+                .resolve_assets_blocking(std::time::Duration::from_secs(30))
+        );
+        scene.placed()
+    };
+    let (out, rows) = resolve(&mut scene);
+    let rates = |scene: &Scene, out: &SceneBufferProjection, row: u32| -> Vec<f32> {
+        played(&scene.join, out, row)
+            .1
+            .iter()
+            .map(|emitter| emitter.rate)
+            .collect()
+    };
+    assert_eq!(rates(&scene, &out, rows[0].row), [30.0, 5.0, 6.0]);
+    assert!(rates(&scene, &out, rows[1].row).is_empty());
+    assert_eq!(rows[0].textures[0], NO_TEXTURE);
+    assert!(rows[0].textures[1] < PENDING_TEXTURE, "its image is in");
+    assert_eq!(rows[0].textures[2], PENDING_TEXTURE, "this one is not");
+
+    engine_fs::virtual_fs::write_file(&file, br#"{"emitters":[{"rate":44}]}"#).unwrap();
+    for source in helio_component::asset_component::asset_sources_for_file(
+        &ui_types_common::AssetKind::Custom(
+            particles_component::effect::PARTICLE_EFFECT_ASSET_KIND.into(),
+        ),
+        &file,
+    ) {
+        scene.db.world.asset_source_changed(&source);
     }
+    let (out, rows) = resolve(&mut scene);
+    assert_eq!(rates(&scene, &out, rows[0].row), [44.0]);
 }

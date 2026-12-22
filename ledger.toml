@@ -13,9 +13,9 @@ category = "Rendering"
 world_registered = true
 own_gpu_columns = true
 owner = "particles_component::component"
-disposition = "render (#1059). Its derived CoronaEmitterSourceRow is written on every insert, write, removal and replay; the environment join gates it on the instance and its owner's visibility, places it at the owner and allocates its range of the Corona particle pool (sized by max_particles, clamped when the pool is full). Sprites are the Corona pass's built-in atlas cells"
+disposition = "render (#1059). Two derived rows on every insert, write, removal and replay: CoronaEmitterSourceRow (who plays, how much, each emitter's image), which the plugin's row join places at the owner, and PlayedEmittersRow (what it plays: its effect file's emitters, or its own fields as one), interned by content. The effect file and the images are SceneDB assets"
 target_contract = "Phase 4; 09-component-structure-and-graph-boundary.md"
-test = "plugins/installed/tests/render_acceptance.rs (particle_emitters_reach_the_frame_from_one_pool); plugins/vendor/particles/tests/scene_rows.rs (particle_emitters_take_disjoint_ranges_of_the_particle_pool)"
+test = "plugins/installed/tests/render_acceptance.rs (particle_emitters_reach_the_frame_from_one_pool); plugins/vendor/particles/tests/scene_rows.rs (components_are_placed_at_their_owners_under_their_own_identity)"
 status = "verified"
 
 # ── GPU-bearing schemas ─────────────────────────────────────────
@@ -27,11 +27,25 @@ buffers = ["corona_emitter_sources"]
 clears_on_remove = true
 releases_var_len = false
 registered = true
-writer = "ParticleEmitterComponent's derived GPU registration (the pass row in the owner's space with its requested particles; zero while disabled), on every insert, write, removal and replay"
+writer = "ParticleEmitterComponent's derived GPU registration (the first words of the pass's instance row; zero while disabled), on every insert, write, removal and replay"
 owner = "particles_component"
-disposition = "keep: the environment join's corona_emitters input"
+disposition = "keep: the particles row join's corona_emitters input"
 target_contract = "Phase 4; 09-component-structure-and-graph-boundary.md"
-test = "plugins/installed/tests/render_acceptance.rs (particle_emitters_reach_the_frame_from_one_pool); plugins/vendor/particles/tests/scene_rows.rs (particle_emitters_take_disjoint_ranges_of_the_particle_pool)"
+test = "plugins/installed/tests/render_acceptance.rs (particle_emitters_reach_the_frame_from_one_pool); plugins/vendor/particles/tests/scene_rows.rs (components_are_placed_at_their_owners_under_their_own_identity)"
+status = "verified"
+
+[[schema]]
+type = "PlayedEmittersRow"
+path = "particles_component::PlayedEmittersRow"
+buffers = ["particle_effect_emitters"]
+clears_on_remove = true
+releases_var_len = true
+registered = true
+writer = "ParticleEmitterComponent's derived GPU registration: the emitters it plays, on every insert, write, removal, effect load and replay; none while its effect file loads"
+owner = "particles_component"
+disposition = "keep: interned by content (EmittersKey), so components playing the same effect hold one copy"
+target_contract = "Phase 4; 09-component-structure-and-graph-boundary.md"
+test = "plugins/vendor/particles/tests/scene_rows.rs (components_playing_the_same_share_its_emitters, an_effect_file_plays_all_its_emitters)"
 status = "verified"
 
 [[schema]]
@@ -41,11 +55,11 @@ buffers = []
 clears_on_remove = true
 releases_var_len = false
 registered = false
-writer = "the authored value's SceneDB GPU dispatch is its derived CoronaEmitterSourceRow (environment_rows), on every insert, write, removal and replay; the generated companion uploads nothing"
+writer = "the authored value's SceneDB GPU dispatch is its derived CoronaEmitterSourceRow on every insert, write, removal and replay; the generated companion uploads nothing"
 owner = "particles_component::component"
-disposition = "keep: the authored type's GPU row is CoronaEmitterSourceRow, the environment join's input"
+disposition = "keep: the authored type's GPU row is CoronaEmitterSourceRow, the particles row join's input"
 target_contract = "Phase 4; 09-component-structure-and-graph-boundary.md"
-test = "plugins/installed/tests/render_acceptance.rs (particle_emitters_reach_the_frame_from_one_pool); plugins/vendor/particles/tests/scene_rows.rs (particle_emitters_take_disjoint_ranges_of_the_particle_pool)"
+test = "plugins/installed/tests/render_acceptance.rs (particle_emitters_reach_the_frame_from_one_pool); plugins/vendor/particles/tests/scene_rows.rs (components_are_placed_at_their_owners_under_their_own_identity)"
 status = "verified"
 
 # ── GPU buffer keys ─────────────────────────────────────────────
@@ -54,20 +68,40 @@ status = "verified"
 key = "corona_emitters"
 producers = []
 consumers = ["helio-pass-corona"]
-owner = "helio-scene-derivations environment join (execution output, packed into MAX_CORONA_EMITTERS rows)"
-disposition = "keep: the join places each enabled ParticleEmitterComponent of a visible owner at the owner and gives it the next contiguous, aligned range of the Corona particle pool (a GPU prefix sum of max_particles, clamped to the pool) (#1059)"
+owner = "helio-pass-corona row join (scene_rows, packed into MAX_PARTICLE_INSTANCES rows)"
+disposition = "keep: each enabled ParticleEmitterComponent at its owner's position and axes, with its row and generation, so the pass keeps what it knows of it wherever packing puts it (#1059). A hidden owner's row stays and says so"
 target_contract = "Phase 4; 09-component-structure-and-graph-boundary.md"
-test = "plugins/installed/tests/render_acceptance.rs (particle_emitters_reach_the_frame_from_one_pool); plugins/vendor/particles/tests/scene_rows.rs (particle_emitters_take_disjoint_ranges_of_the_particle_pool)"
+test = "plugins/installed/tests/render_acceptance.rs (particle_emitters_reach_the_frame_from_one_pool); plugins/vendor/particles/tests/scene_rows.rs (components_are_placed_at_their_owners_under_their_own_identity)"
 status = "verified"
 
 [[buffer]]
 key = "corona_emitter_sources"
 producers = ["CoronaEmitterSourceRow"]
 consumers = ["particles_component"]
-owner = "helio_component::components::environment_rows"
-disposition = "keep: ParticleEmitterComponent in its owner's space, derived on every write; the environment join reads it into corona_emitters"
+owner = "particles_component"
+disposition = "keep: ParticleEmitterComponent before placement, derived on every write; the particles row join reads it into corona_emitters"
 target_contract = "Phase 4; 09-component-structure-and-graph-boundary.md"
-test = "plugins/installed/tests/render_acceptance.rs (particle_emitters_reach_the_frame_from_one_pool); plugins/vendor/particles/tests/scene_rows.rs (particle_emitters_take_disjoint_ranges_of_the_particle_pool)"
+test = "plugins/installed/tests/render_acceptance.rs (particle_emitters_reach_the_frame_from_one_pool); plugins/vendor/particles/tests/scene_rows.rs (components_are_placed_at_their_owners_under_their_own_identity)"
+status = "verified"
+
+[[buffer]]
+key = "particle_effect_emitters"
+producers = ["PlayedEmittersRow"]
+consumers = ["helio-pass-corona"]
+owner = "particles_component"
+disposition = "keep: every emitter playing, each list once; a component's row finds its own through particle_effect_emitters::handles"
+target_contract = "Phase 4; 09-component-structure-and-graph-boundary.md"
+test = "plugins/vendor/particles/tests/scene_rows.rs (components_playing_the_same_share_its_emitters, an_effect_file_plays_all_its_emitters)"
+status = "verified"
+
+[[buffer]]
+key = "particle_effect_emitters::handles"
+producers = []
+consumers = ["helio-pass-corona"]
+owner = "particles_component PlayedEmittersRow (interned pool handle table)"
+disposition = "keep: where a component's emitters start in the pool and how many there are, by its row"
+target_contract = "Phase 4; 09-component-structure-and-graph-boundary.md"
+test = "plugins/vendor/particles/tests/scene_rows.rs (components_playing_the_same_share_its_emitters, an_effect_file_plays_all_its_emitters)"
 status = "verified"
 
 # ── Render pass crates ──────────────────────────────────────────
@@ -75,11 +109,11 @@ status = "verified"
 [[pass]]
 crate = "helio-pass-corona"
 in_default_graph = false
-reads = ["corona_emitters"]
+reads = ["corona_emitters", "particle_effect_emitters", "particle_effect_emitters::handles", "scene_lights"]
 owner = "helio-presets (mapping); helio-pass-corona (algorithm)"
-disposition = "runs in the editor graph: authored ParticleEmitterComponents reach it through the environment join (corona_emitters, #1059). Emitters draw from one shared particle pool by their join-allocated ranges; the particle-wide passes dispatch indirectly over the used range (no CPU readback); a row whose emitter or range changes restarts its particles. Depth sort is off (no CPU-built sort steps for GPU-allocated ranges)"
+disposition = "runs in the editor graph: authored ParticleEmitterComponents reach it through the particles row join (corona_emitters, #1059). Every emitter spawns from one pool through a free list; dispatches and the draw are indirect (no CPU readback); all particles are sorted back to front together, lit and drawn in one call"
 target_contract = "Phase 6; 03-gpu-reflection-and-rendering.md"
-test = "plugins/installed/tests/render_acceptance.rs (particle_emitters_reach_the_frame_from_one_pool); plugins/vendor/particles/tests/scene_rows.rs (particle_emitters_take_disjoint_ranges_of_the_particle_pool); plugins/installed/tests/render_acceptance.rs (every_pass_of_the_editor_graph_runs)"
+test = "plugins/installed/tests/render_acceptance.rs (particle_emitters_reach_the_frame_from_one_pool); plugins/vendor/particles/tests/scene_rows.rs (components_are_placed_at_their_owners_under_their_own_identity); plugins/installed/tests/render_acceptance.rs (every_pass_of_the_editor_graph_runs)"
 status = "verified"
 
 # ── Lifecycle call sites ────────────────────────────────────────
@@ -93,3 +127,13 @@ disposition = "keep: the kind's own, moved with it into its plugin (plugin-migra
 target_contract = "Phase C; plugin-migration.md"
 test = "none: no test names this row; the owning plugin's suites cover its behaviour"
 status = "unverified"
+
+[[site]]
+pattern = "asset-binding"
+file = "plugins/vendor/particles/component/src/component.rs"
+count = 2
+owner = "plugins/vendor/particles/component/src/component.rs"
+disposition = "keep: the component's effect file and its own image"
+target_contract = "Phase C; plugin-migration.md"
+test = "plugins/vendor/particles/tests/scene_rows.rs (an_effect_file_plays_all_its_emitters)"
+status = "verified"

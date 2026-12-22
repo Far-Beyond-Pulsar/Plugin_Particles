@@ -1,0 +1,40 @@
+{
+  "emitters": [
+    {
+      "name": "Smoke",
+      "max_particles": 256,
+      "rate": 16,
+      "lifetime": 6,
+      "lifetime_variation": 1.5,
+      "shape": "Cone",
+      "radius": 0.2,
+      "angle": 6,
+      "velocity": [0, 1.1, 0],
+      "velocity_variation": [0.12, 0.2, 0.12],
+      "acceleration": [0.08, 0.05, 0],
+      "drag": 0.15,
+      "turbulence": 0.5,
+      "turbulence_size": 1.8,
+      "turbulence_speed": 0.3,
+      "size": 1.2,
+      "size_variation": 0.3,
+      "size_over_life": [
+        { "life": 0, "size": 0.3 },
+        { "life": 0.4, "size": 1.1 },
+        { "life": 1, "size": 2.4 }
+      ],
+      "color_over_life": [
+        { "life": 0, "color": [0.75, 0.75, 0.77, 0] },
+        { "life": 0.1, "color": [0.75, 0.75, 0.77, 0.55] },
+        { "life": 0.6, "color": [0.8, 0.8, 0.82, 0.28] },
+        { "life": 1, "color": [0.85, 0.85, 0.87, 0] }
+      ],
+      "lighting": 1,
+      "softness": 0.5,
+      "rotation_variation": 180,
+      "spin_variation": 20,
+      "sprite": 16,
+      "flipbook_random": true
+    }
+  ]
+}

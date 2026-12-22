@@ -1,6 +1,7 @@
 # Plugin_Particles
 
-GPU particle emitters: their component, rows and the renderer feature that simulates and draws them (Corona).
+GPU particles: effect files and their editor, the emitter component that plays them, and the renderer feature that
+simulates, lights and draws them (Corona).
 
 `pulsar.particles` ("Particles") is a plugin of
 [Pulsar-Native](https://github.com/Far-Beyond-Pulsar/Pulsar-Native), the engine and editor that renders with
@@ -19,28 +20,53 @@ draw phases and api crates.
 
 | Crate | Path | What |
 |---|---|---|
-| `particles_component` | `component/` | Particles (pulsar.particles): the particle emitter component, its rows and scene rows, and the plugin's Helio feature set (Corona) |
-| `particles_plugin` | `.` | Particles (`pulsar.particles`): the plugin's root crate, the one place it registers everything it contributes (runtime registrations always, the editor's with `editor`) |
-| `particles-examples` | `examples/` | The particles plugin's standalone hosts on Helio: the Corona particle demo |
-| `helio-pass-corona` | `feature/` | Helio render pass: GPU-native particle system (Corona) |
+| `particles_component` | `component/` | The Particle Emitter component, one emitter as authored, effect files (`.particles`), and the rows derived from them |
+| `particles_editor` | `editor/` | The editor of effect files: its document, panel and cook |
+| `particles_plugin` | `.` | The plugin's root crate, the one place it registers everything it contributes (runtime registrations always, the editor's with `editor`); the example effects (`examples_assets/`) |
+| `particles-examples` | `examples/` | The particles plugin's standalone host on Helio: the example effects side by side (`corona_demo`) |
+| `helio-pass-corona` | `feature/` | The particles on the GPU: simulation, collision, light, sorting, the draw and the texture feedback (Corona) |
 
 The root crate (`particles_plugin`, this directory's package) is the one place
 the plugin registers what it contributes: its component classes, every
 registration that names an origin (`pulsar_plugins::origin!()`) and the
 descriptor. The other crates hold the code and register nothing but their
-types' own attachments, so `src/runtime.rs` lists everything the plugin
-brings (its editor registers nothing yet). The plugin's
+types' own attachments, so `src/runtime.rs` and `src/editor.rs` list everything
+the plugin brings. The plugin's
 integration tests (`tests/`) link the root, as a game does.
 
 - **Runtime module** (what a game built for a project links): `particles_plugin`.
 - **Editor module** (what the editor links in addition): `particles_plugin` with its
-  `editor` feature (no editor UI yet).
+  `editor` feature (the effect editor).
 - **Requires**: nothing. A project enables or disables the plugin in its
   `Pulsar.toml` (`[plugins]`); disabled, the kind is absent and the frame
   draws without it.
-- **Reads other kinds through**: `helio-mesh-api` (meshes).
-- **Its standalone hosts also compose**: `helio-pass-gi` (gi); `helio-light-api, helio-light-host` (lights); `helio-mats` (materials); `helio-mesh-api, helio-mesh-host, helio-pass-forward-lit` (meshes); `helio-pass-sky` (sky) (demos and GPU tests
-  draw a whole scene; the plugin itself does not depend on these).
+- **Reads other kinds through**: `helio-light-api` (the lights and their
+  shadow maps), `helio-gi-api` (the probes), `helio-mats` (images, texture
+  feedback), and the frame's contracts: colliders (`helio_frame_api::collision`),
+  sky, media. Each is optional: without lights, particles are drawn unlit.
+- **Its standalone hosts also compose**: `helio-pass-gi` (gi); `helio-light-api, helio-light-host` (lights); `helio-mats` (materials); `helio-mesh-api, helio-mesh-host, helio-pass-forward-lit` (meshes); `helio-pass-sky` (sky) (demos
+  draw a whole scene; the plugin itself does not depend on their passes).
+
+## Effects
+
+An effect is a `.particles` file: up to 8 emitters played together, in JSON. Set a **Particle Emitter** component's
+**Effect** to one, or leave it empty to play the component's own fields as one emitter. Double-clicking a file opens the
+effect editor (its emitters, every property with undo, shared editing); a saved file plays at once in every open level
+that uses it. Four examples are in the plugin's folder (`plugins/Particles/examples/`, sources in `examples_assets/`).
+
+| An emitter can | How |
+|---|---|
+| Spawn | a rate, timed bursts, both; a delay, a run's length, a number of runs; the component's `burst`, `restart` and its Emitting switch |
+| Start from | a point, sphere, box, cone or ring, thrown outward or along a velocity |
+| Move | acceleration, drag, turbulence (divergence-free noise, so smoke swirls without bunching), following its owner or not |
+| Collide | with the scene's colliders whose **Affects Particles** is on: bounce, friction, life lost at each hit |
+| Look | size and colour over life, an image (still, or a sheet of frames) or one of 24 built-in sprites, stretching along its motion, spinning |
+| Take light | the scene's lights with their shadows, the sky and the GI probes; `Additive` for what glows |
+| Fade | where it meets the scene (`Softness`), so no hard line shows |
+
+Limits: particles meet box, sphere, capsule, cylinder and cone colliders, not triangle meshes or convex hulls (they are
+not collision sources, Pulsar-Native's `.agents/COLLISION_SOURCES.md`); they cast no shadow; the whole scene shares the
+pool of `project.particles` (`Max Particles`), and an emitter that finds it empty waits.
 
 ## Render graph nodes
 
@@ -48,7 +74,8 @@ Every pass the plugin's feature adds to the default pipeline is a node of `.rend
 
 | Node kind | Title | Default placement |
 |---|---|---|
-| `helio.pass.corona` | Overlay: Light Coronas | Overlay phase drawer, order 10 |
+| `helio.pass.corona` | Particles | `Transparent` phase drawer, order 60 (over the transparent meshes and the water, before the temporal resolve) |
+| `helio.pass.corona_feedback` | Feedback: Particle Textures | `Feedback` slot, order 60 |
 
 ## Building and testing
 
@@ -60,8 +87,8 @@ only inside a Pulsar-Native checkout:
 ```bash
 git clone --recursive https://github.com/Far-Beyond-Pulsar/Pulsar-Native
 cd Pulsar-Native
-cargo check -p particles_plugin -p particles_component --features particles_plugin/editor -p particles-examples -p helio-pass-corona --tests
-cargo test -p particles_plugin -p particles_component -p helio-pass-corona
+cargo check -p particles_plugin -p particles_component -p particles_editor --features particles_plugin/editor -p particles-examples -p helio-pass-corona --tests
+cargo test -p particles_plugin -p particles_component -p particles_editor -p helio-pass-corona
 ```
 
 Suites that render real frames need a GPU; CI leaves them out by name
