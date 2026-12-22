@@ -152,8 +152,8 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # one -p per word
           # Built first: tests load the implementation libraries at run time, which nextest does
-          # not build.
-          IMPL="-p scenedb_impl -p profiling_impl -p pulsar_workspace_hack --features scenedb_impl/gpu"
+          # not build. With telemetry, as the demo turns it on in SceneDB's interface.
+          IMPL="-p scenedb_impl -p profiling_impl -p pulsar_workspace_hack --features scenedb_impl/telemetry"
           # shellcheck disable=SC2086 # one -p per word
           cargo build $PACKAGES $ROOT_FEATURES $IMPL --all-targets
           # shellcheck disable=SC2086 # one -p per word
