@@ -1,10 +1,6 @@
-//! Corona — GPU particle system demo.
-//!
-//! Showcases 4 distinct emitter configurations at scale (1M total particles):
-//!   1. Fountain  (Point, upward velocity, gravity, blue→cyan fade)
-//!   2. Nebula    (Sphere, slow orbit, purple→pink)
-//!   3. FireRing  (Sphere, radial outward, orange→red)
-//!   4. Galaxy    (Sphere, spinning disk, white→blue)
+//! The plugin's example effects side by side: fire, smoke, sparks and an
+//! explosion that plays again every few seconds, behind them a fountain of a
+//! quarter of a million particles.
 //!
 //! Controls:
 //!   WASD        — fly
@@ -20,6 +16,8 @@ use std::sync::Arc;
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use helio::{Camera, Renderer, RendererBuilder, RendererConfig};
 use helio_light_api::{GpuLight, LightType};
+use particles_component::effect::ParticleEffect;
+use particles_component::{ColorKey, ParticleEmitter, ParticleEmitterShape};
 use winit::{
     application::ApplicationHandler,
     event::*,
@@ -48,7 +46,6 @@ struct AppState {
     surface_format: wgpu::TextureFormat,
     renderer: Renderer,
     last_frame: std::time::Instant,
-    start_time: std::time::Instant,
     // fly camera
     cam_pos: Vec3,
     yaw: f32,
@@ -58,106 +55,53 @@ struct AppState {
     keys: HashSet<KeyCode>,
     cursor_grabbed: bool,
     mouse_delta: (f32, f32),
-    // SceneDB: owns the corona emitters (and the floor object/sun light
-    // spawned during setup) for the lifetime of the app, since emitter
-    // transforms are updated every frame below.
+    // SceneDB owns the effects (and the floor and the sun spawned during
+    // setup) for the lifetime of the app.
     scene_db: pulsar_scenedb::SceneDb,
-    corona_entities: [pulsar_scenedb::Entity; 4],
+    explosion: pulsar_scenedb::Entity,
+    exploded: std::time::Instant,
 }
 
 impl App {
     fn new() -> Self {
         Self { state: None }
     }
+}
 
-    fn build_emitters(elapsed: f32) -> [helio_pass_corona::GpuCoronaEmitter; 4] {
-        let t = elapsed;
+/// An effect file the plugin ships.
+fn shipped(text: &str) -> Vec<ParticleEmitter> {
+    ParticleEffect::from_json(text)
+        .expect("the plugin's example effects read")
+        .emitters
+}
 
-        // ── 1. Fountain: blue fountain bursting from origin ────────────────
-        let fountain = helio_pass_corona::CoronaEmitterDescriptor {
-            max_particles: 262_144,
-            emit_rate: 8000.0,
-            lifetime: 3.0,
-            lifetime_variation: 1.0,
-            start_size: [0.8, 0.8],
-            end_size: [0.05, 0.05],
-            start_color: [0.2, 0.6, 1.0, 1.0],
-            end_color: [0.0, 1.0, 1.0, 0.0],
-            velocity: [0.0, 8.0, 0.0],
-            velocity_variation: [3.0, 2.0, 3.0],
-            gravity: -5.0,
-            shape: helio_pass_corona::CoronaEmitterShape::Point,
-            texture_index: -1,
-            position: [0.0, 0.0, 0.0],
-        };
-
-        // ── 2. Nebula: slow purple cloud orbiting origin ───────────────────
-        let nebula_pos = [
-            6.0 * t.cos() * 0.5,
-            2.0 + 1.5 * (t * 0.7).sin(),
-            6.0 * t.sin() * 0.5,
-        ];
-        let nebula = helio_pass_corona::CoronaEmitterDescriptor {
-            max_particles: 131_072,
-            emit_rate: 3000.0,
-            lifetime: 6.0,
-            lifetime_variation: 2.0,
-            start_size: [1.5, 1.5],
-            end_size: [3.0, 3.0],
-            start_color: [0.8, 0.2, 0.8, 0.6],
-            end_color: [0.3, 0.1, 0.6, 0.0],
-            velocity: [0.0, 0.0, 0.0],
-            velocity_variation: [0.5, 0.5, 0.5],
-            gravity: 0.0,
-            shape: helio_pass_corona::CoronaEmitterShape::Sphere { radius: 2.5 },
-            texture_index: -1,
-            position: nebula_pos,
-        };
-
-        // ── 3. FireRing: radial burst in XZ plane ──────────────────────────
-        let ring_angle = t * 0.6;
-        let ring_pos = [4.0 * ring_angle.cos(), 0.5, 4.0 * ring_angle.sin()];
-        let fire = helio_pass_corona::CoronaEmitterDescriptor {
-            max_particles: 65_536,
-            emit_rate: 2000.0,
-            lifetime: 1.5,
-            lifetime_variation: 0.5,
-            start_size: [0.6, 0.6],
-            end_size: [0.0, 0.0],
-            start_color: [1.0, 0.6, 0.0, 1.0],
-            end_color: [1.0, 0.0, 0.0, 0.0],
-            velocity: [3.0 * ring_angle.cos(), 0.0, 3.0 * ring_angle.sin()],
-            velocity_variation: [2.0, 1.0, 2.0],
-            gravity: -2.0,
-            shape: helio_pass_corona::CoronaEmitterShape::Sphere { radius: 0.8 },
-            texture_index: -1,
-            position: ring_pos,
-        };
-
-        // ── 4. Galaxy: spinning disk of white-blue particles ───────────────
-        let galaxy = helio_pass_corona::CoronaEmitterDescriptor {
-            max_particles: 131_072,
-            emit_rate: 4000.0,
-            lifetime: 8.0,
-            lifetime_variation: 3.0,
-            start_size: [0.4, 0.4],
-            end_size: [0.8, 0.8],
-            start_color: [0.7, 0.8, 1.0, 0.8],
-            end_color: [0.2, 0.3, 0.6, 0.0],
-            velocity: [0.0, 0.0, 0.0],
-            velocity_variation: [0.0, 0.0, 0.0],
-            gravity: 0.0,
-            shape: helio_pass_corona::CoronaEmitterShape::Sphere { radius: 6.0 },
-            texture_index: -1,
-            position: [0.0, 8.0, 0.0],
-        };
-
-        [
-            fountain.to_gpu(),
-            nebula.to_gpu(),
-            fire.to_gpu(),
-            galaxy.to_gpu(),
-        ]
+/// Many small particles, for scale.
+fn fountain() -> ParticleEmitter {
+    ParticleEmitter {
+        max_particles: helio_pass_corona::MAX_EMITTER_PARTICLES,
+        rate: 80_000.0,
+        lifetime: 3.0,
+        lifetime_variation: 0.2,
+        shape: ParticleEmitterShape::Cone,
+        radius: 0.1,
+        angle: 12.0,
+        velocity: [0.0; 3],
+        velocity_variation: [0.0; 3],
+        outward: 13.0,
+        outward_variation: 1.0,
+        acceleration: [0.0, -9.81, 0.0],
+        size: 0.03,
+        color_over_life: vec![
+            ColorKey {
+                life: 0.0,
+                color: [0.2, 0.6, 1.0, 0.8],
+            },
+            ColorKey {
+                life: 1.0,
+                color: [0.0, 0.9, 1.0, 0.0],
+            },
+        ],
+        ..Default::default()
     }
 }
 
@@ -171,7 +115,7 @@ impl ApplicationHandler for App {
             event_loop
                 .create_window(
                     Window::default_attributes()
-                        .with_title("Helio — Corona GPU Particle System Demo")
+                        .with_title("Helio: particle effects")
                         .with_inner_size(winit::dpi::LogicalSize::new(1600u32, 900u32)),
                 )
                 .expect("create window"),
@@ -257,12 +201,20 @@ impl ApplicationHandler for App {
         )
         .expect("floor object placement");
 
-        // Spawn the 4 emitters, one per fixed particle slot (see
-        // `spawn_corona_emitter`'s doc).
-        let emitters = Self::build_emitters(0.0);
-        let corona_entities = std::array::from_fn(|slot| {
-            common::spawn_corona_emitter(&mut scene_db.world, slot as u32, emitters[slot])
-        });
+        let world = &mut scene_db.world;
+        for (x, text) in [
+            (-6.0, include_str!("../examples_assets/Fire.particles")),
+            (-3.0, include_str!("../examples_assets/Smoke.particles")),
+            (0.0, include_str!("../examples_assets/Sparks.particles")),
+        ] {
+            common::spawn_effect(world, [x, -0.45, 0.0], &shipped(text));
+        }
+        let explosion = common::spawn_effect(
+            world,
+            [6.0, 0.0, 0.0],
+            &shipped(include_str!("../examples_assets/Explosion.particles")),
+        );
+        common::spawn_effect(world, [0.0, -0.5, -12.0], &[fountain()]);
 
         self.state = Some(AppState {
             window,
@@ -272,7 +224,6 @@ impl ApplicationHandler for App {
             surface_format,
             renderer,
             last_frame: std::time::Instant::now(),
-            start_time: std::time::Instant::now(),
             cam_pos: Vec3::new(0.0, 4.0, 12.0),
             yaw: 0.0,
             pitch: -0.3,
@@ -281,7 +232,8 @@ impl ApplicationHandler for App {
             cursor_grabbed: false,
             mouse_delta: (0.0, 0.0),
             scene_db,
-            corona_entities,
+            explosion,
+            exploded: std::time::Instant::now(),
         });
     }
 
@@ -412,21 +364,9 @@ impl ApplicationHandler for App {
                     200.0,
                 );
 
-                // ── Update emitters with time-varying positions ──────────────
-                let elapsed = state.start_time.elapsed().as_secs_f32();
-                let new_emitters = App::build_emitters(elapsed);
-                for (slot, (&entity, &emitter)) in state
-                    .corona_entities
-                    .iter()
-                    .zip(new_emitters.iter())
-                    .enumerate()
-                {
-                    common::update_corona_emitter(
-                        &mut state.scene_db.world,
-                        entity,
-                        slot as u32,
-                        emitter,
-                    );
+                if state.exploded.elapsed().as_secs() >= 6 {
+                    state.exploded = now;
+                    common::restart_effect(&mut state.scene_db.world, state.explosion);
                 }
 
                 // ── Render ────────────────────────────────────────────────────
@@ -468,8 +408,7 @@ fn main() {
     env_logger::Builder::from_default_env()
         .filter_level(log::LevelFilter::Info)
         .init();
-    log::info!("=== Corona GPU Particle System Demo ===");
-    log::info!("590,824 total particles across 4 emitters");
+    log::info!("=== Particle effects demo ===");
     log::info!("Fly around to see the full effect!");
     let event_loop = EventLoop::new().expect("event loop");
     let mut app = App::new();

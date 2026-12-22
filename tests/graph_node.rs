@@ -1,4 +1,4 @@
-//! The light corona pass are nodes of render graphs: registered by the
+//! The plugin's passes are nodes of render graphs: registered by the
 //! plugin's root (through its render feature), placed where the default
 //! pipeline ran them, with the pins their passes declare, built from a graph
 //! asset, and absent (with the reason) while the plugin is disabled.
@@ -18,8 +18,15 @@ const PLUGIN: &str = "pulsar.particles";
 
 /// Every pass node of the plugin: kind, owning feature, a fragment of the
 /// type name of the pass it builds, and whether the pass declares resources.
-const NODES: &[(&str, &str, &str, bool)] =
-    &[("helio.pass.corona", "helio.corona", "CoronaPass", true)];
+const NODES: &[(&str, &str, &str, bool)] = &[
+    ("helio.pass.corona", "helio.corona", "CoronaPass", true),
+    (
+        "helio.pass.corona_feedback",
+        "helio.corona",
+        "ParticleFeedbackPass",
+        true,
+    ),
+];
 
 /// A pipeline the plugin's nodes are placed in.
 struct Case {
@@ -35,8 +42,8 @@ struct Case {
 const CASES: &[Case] = &[Case {
     name: "deferred",
     preset: |_| Preset::Deferred,
-    kinds: &["helio.pass.corona"],
-    passes: &["CoronaPass"],
+    kinds: &["helio.pass.corona_feedback", "helio.pass.corona"],
+    passes: &["ParticleFeedbackPass", "CoronaPass"],
 }];
 
 /// The plugin gate is process-wide state and a wgpu device is one at a time

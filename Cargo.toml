@@ -11,10 +11,8 @@ autoexamples = false
 # The plugin as a library of its own, loaded by the editor from plugins/editor:
 # cargo build -p <this package> --release --features dll
 dll = ["editor", "dep:plugin_editor_api", "plugin_editor_api/editor", "plugin_editor_api/shared-dylibs"]
-# Nothing yet: the plugin registers no editor UI (the inspector edits
-# its component through reflected properties). Hosts turn it on with the
-# rest of the installed set's editor registrations.
-editor = []
+# The editor's side: the effect picker of the inspector, and the effect editor.
+editor = ["particles_component/editor", "dep:particles_editor", "dep:plugin_manager"]
 
 [dependencies]
 # The plugin library's editor plugin entry point (feature `dll`).
@@ -23,24 +21,32 @@ plugin_editor_api = { workspace = true, optional = true }
 pulsar_plugins = { workspace = true }
 # The plugin's crates.
 particles_component = { workspace = true }
-# The pool setting: the pass's, and the scene join's that matches it.
+# The effect editor and the trait it registers through (`editor`).
+particles_editor = { workspace = true, optional = true }
+plugin_manager = { workspace = true, optional = true }
+# The project's `particles` settings, read into the feature's.
 helio = { workspace = true }
 helio-pass-corona = { workspace = true }
-helio-scene-join = { workspace = true }
-engine_state = { workspace = true }
 pulsar_settings = { workspace = true }
-wgpu = { workspace = true }
+# The asset loader and reload seams effect files go through.
+helio_component = { workspace = true }
+engine_fs = { workspace = true }
+ui_types_common = { workspace = true }
 # The engine seams the plugin registers into.
 engine_backend = { path = "../../../crates/core/engine_backend", default-features = false, features = ["render"] }
 pulsar_world_registry = { workspace = true }
 
 [dev-dependencies]
-# The moved test: the join places emitters at their owners and gives them
-# their pool ranges (GPU).
+# The row join suite (`tests/scene_rows.rs`).
 helio-core = { workspace = true }
+helio-scene-join = { workspace = true }
+wgpu = { workspace = true }
 pulsar_scenedb = { workspace = true }
 bytemuck = { workspace = true }
 glam = { workspace = true }
+image = { workspace = true }
+tempfile = { workspace = true }
+engine_state = { workspace = true }
 pollster = "=0.4.0"
 # The render graph node tests (`tests/graph_node.rs`).
 helio-graph-asset = { workspace = true }

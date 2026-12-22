@@ -1,11 +1,13 @@
-//! Light coronas as a feature.
+//! The particles as a feature: one drawer over the lit scene, and its texture
+//! feedback pass.
 
 use helio_feature_api::{pass_node, Feature, FeatureRegistrar};
-use helio_frame_api::{host_input, FrameNode, Phase};
+use helio_frame_api::{color, host_input, media, FrameNode, Phase, Slot};
 
-use crate::CoronaPass;
+use crate::feedback::SharedSprites;
+use crate::{CoronaBuild, CoronaPass, ParticleFeedbackPass};
 
-/// Light coronas ([`crate`]).
+/// The scene's particles ([`crate`]).
 pub struct CoronaFeature;
 
 impl Feature for CoronaFeature {
@@ -17,34 +19,61 @@ impl Feature for CoronaFeature {
         // What shader hot reload may swap without rebuilding the graph.
         registrar.swappable::<CoronaPass>();
         registrar.consumes(crate::CORONA_EMITTERS);
+        registrar.consumes(crate::PARTICLE_COLLIDERS);
+        registrar.consumes(helio_light_api::SCENE_LIGHTS);
         // The host supplies the rows every frame.
-        registrar.node(host_input("corona_emitters"));
+        registrar.node(host_input(crate::CORONA_EMITTERS.name()));
         registrar.node(
             pass_node(
                 "corona",
-                "Overlay: Light Coronas",
-                "Passes: Overlays",
-                "Light coronas.",
+                "Particles",
+                "Passes: Post",
+                "Simulates every particle effect of the scene on the GPU and draws it: lit, sorted back to front, soft where it meets the scene and seen through the fog in front of it.",
                 |build| {
-                    let pass = CoronaPass::new(
-                        build.env.device,
-                        build.env.queue,
-                        build.env.camera_buffer,
-                        build.env.scene_format(),
-                    )
-                    .with_settings(
-                        build
-                            .env
+                    let env = &mut *build.env;
+                    let setup = CoronaBuild {
+                        format: env.scene_format(),
+                        color: color::current(env),
+                        alias: color::alias(env),
+                        media: media::current(env),
+                        reactive: env.setting::<color::TemporalResolve>().is_some(),
+                        settings: env
                             .setting::<crate::ParticleSettings>()
                             .copied()
                             .unwrap_or_default(),
-                    );
+                        shared: env.shared(SharedSprites::default).clone(),
+                    };
+                    let pass = CoronaPass::new(env.device, env.queue, setup);
                     build.graph.add_pass(Box::new(pass));
                     Ok(())
                 },
             )
             .with_marker_after()
-            .drawer(Phase::Overlay, 10),
+            // Over the transparent meshes' composite and the water's surface.
+            .drawer(Phase::Transparent, 60),
+        );
+        registrar.node(
+            pass_node(
+                "corona_feedback",
+                "Feedback: Particle Textures",
+                "Passes: Feedback",
+                "The particles again at a fraction of the resolution, noting which images they read and at what detail (texture streaming's demand). Draws no pixels; draws the sprites of the frame before.",
+                |build| {
+                    let env = &mut *build.env;
+                    let layout = env
+                        .setting::<helio_mats::FeedbackLayout>()
+                        .copied()
+                        .unwrap_or_default();
+                    if !layout.enabled {
+                        return Ok(());
+                    }
+                    let shared = env.shared(SharedSprites::default).clone();
+                    let pass = ParticleFeedbackPass::new(env.device, env.queue, layout, shared);
+                    build.graph.add_pass(Box::new(pass));
+                    Ok(())
+                },
+            )
+            .in_slot(Slot::Feedback, 60),
         );
     }
 }

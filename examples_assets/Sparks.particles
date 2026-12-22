@@ -1,0 +1,63 @@
+{
+  "emitters": [
+    {
+      "name": "Sparks",
+      "max_particles": 1024,
+      "rate": 0,
+      "bursts": [
+        { "time": 0, "count": 70, "spread": 20 },
+        { "time": 0.12, "count": 30, "spread": 10 }
+      ],
+      "duration": 1,
+      "lifetime": 1.6,
+      "lifetime_variation": 0.6,
+      "shape": "Cone",
+      "radius": 0.02,
+      "angle": 40,
+      "velocity": [0, 0, 0],
+      "velocity_variation": [0, 0, 0],
+      "outward": 5,
+      "outward_variation": 2.5,
+      "acceleration": [0, -9.81, 0],
+      "drag": 0.3,
+      "collide": true,
+      "bounce": 0.45,
+      "friction": 0.25,
+      "collision_loss": 0.15,
+      "size": 0.022,
+      "size_variation": 0.4,
+      "size_over_life": [
+        { "life": 0, "size": 1 },
+        { "life": 1, "size": 0.3 }
+      ],
+      "color_over_life": [
+        { "life": 0, "color": [1, 0.8, 0.45, 1] },
+        { "life": 0.5, "color": [1, 0.42, 0.1, 1] },
+        { "life": 1, "color": [0.6, 0.06, 0.01, 0] }
+      ],
+      "brightness": 18,
+      "additive": 1,
+      "softness": 0.01,
+      "stretch": 0.035
+    },
+    {
+      "name": "Glow",
+      "max_particles": 16,
+      "rate": 0,
+      "bursts": [{ "time": 0, "count": 1, "spread": 0 }],
+      "duration": 1,
+      "lifetime": 0.15,
+      "lifetime_variation": 0,
+      "velocity": [0, 0, 0],
+      "velocity_variation": [0, 0, 0],
+      "size": 0.7,
+      "color_over_life": [
+        { "life": 0, "color": [1, 0.7, 0.35, 0.8] },
+        { "life": 1, "color": [1, 0.3, 0.05, 0] }
+      ],
+      "brightness": 8,
+      "additive": 1,
+      "softness": 0.2
+    }
+  ]
+}

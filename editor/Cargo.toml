@@ -1,0 +1,30 @@
+[package]
+name = "particles_editor"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Particles (pulsar.particles): the effect editor -- the `.particles` file type, how it is packaged, and the panel that edits an effect's emitters. Registered by the plugin's root behind `editor`"
+
+[dependencies]
+particles_component = { workspace = true }
+# The most emitters an effect holds.
+helio-pass-corona = { workspace = true }
+# The file type, its editor and the host's undo.
+plugin_manager = { workspace = true }
+plugin_editor_api = { workspace = true, features = ["editor"] }
+engine_fs = { workspace = true }
+# The inspector the emitters are edited in.
+ui_common = { workspace = true }
+pulsar_reflection = { workspace = true }
+gpui-ce = { workspace = true }
+ui = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+# Headless UI tests (`src/ui_tests.rs`).
+gpui-ce = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

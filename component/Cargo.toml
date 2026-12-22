@@ -13,6 +13,8 @@ name = "particles_component"
 # `#[derive(SceneStore)]` checks the deriving crate's own `gpu` feature.
 default = ["gpu"]
 gpu = []
+# The effect picker.
+editor = ["dep:gpui-ce", "dep:ui_common"]
 
 [dependencies]
 engine_class_derive = { workspace = true }
@@ -22,6 +24,10 @@ pulsar_scenedb_derive = { workspace = true }
 pulsar_world_registry = { workspace = true }
 pulsar_scene_model = { workspace = true }
 helio_component = { workspace = true }
+# Effect files: read through the project's file system.
+engine_fs = { workspace = true }
+engine_state = { workspace = true }
+profiling = { workspace = true }
 # The engine-class derive logs through it.
 tracing = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -31,6 +37,8 @@ wgpu = { workspace = true }
 helio-feature-api = { workspace = true }
 helio-scene-join = { workspace = true }
 helio-pass-corona = { workspace = true }
+gpui-ce = { workspace = true, optional = true }
+ui_common = { workspace = true, optional = true }
 
 [lints]
 workspace = true

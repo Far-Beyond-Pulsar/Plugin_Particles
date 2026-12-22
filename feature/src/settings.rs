@@ -19,15 +19,13 @@ pub static PARTICLES: Group = Group {
             choice("2097152", "2M"),
         ],
         "1048576",
-        "Most particles alive at once across every emitter. Each emitter takes the range it \
-         asks for; past the pool's end the last ones get less, or none. Video memory is about \
-         140 bytes a particle",
+        "Most particles alive at once across every emitter. They all spawn from the one pool; \
+         while none is free, no new ones appear. Video memory is about 140 bytes a particle",
     )],
 };
 
-/// The particles' settings ([`PARTICLES`] describes them). The renderer's
-/// pass sizes its pool from them, and the scene's join allocates the
-/// emitters' ranges from the same value ([`Self::pool_on`]).
+/// The particles' settings ([`PARTICLES`] describes them): the pass sizes its
+/// pool from them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParticleSettings {
     pub max_particles: u32,
@@ -36,7 +34,7 @@ pub struct ParticleSettings {
 impl Default for ParticleSettings {
     fn default() -> Self {
         Self {
-            max_particles: crate::CORONA_MAX_PARTICLES,
+            max_particles: 1_048_576,
         }
     }
 }
@@ -53,14 +51,12 @@ impl ParticleSettings {
         }
     }
 
-    /// The pool's size on `device`: the setting, no larger than the particle
-    /// buffer a storage binding holds, in whole ranges.
+    /// The pool's size on `device`: the setting, no larger than the sprites a
+    /// storage binding holds (the largest of a particle's rows).
     pub fn pool_on(&self, device: &wgpu::Device) -> u32 {
         let limits = device.limits();
         let binding = u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size);
-        let held = binding / std::mem::size_of::<crate::GpuCoronaParticle>() as u64;
-        let pool = u64::from(self.max_particles).min(held) as u32;
-        (pool / crate::CORONA_RANGE_ALIGNMENT).max(1) * crate::CORONA_RANGE_ALIGNMENT
+        u64::from(self.max_particles).clamp(1, binding / crate::shade::SPRITE_BYTES) as u32
     }
 }
 
@@ -78,7 +74,7 @@ mod tests {
     }
 
     #[test]
-    fn every_choice_is_a_pool_in_whole_ranges() {
+    fn every_choice_is_a_pool() {
         let Kind::Choice(options) = PARTICLES.settings[0].kind else {
             panic!("a choice");
         };
@@ -86,7 +82,6 @@ mod tests {
             let settings = PARTICLES.resolve(|_| Some(Value::Text(option.value.into())));
             let pool = ParticleSettings::from_settings(&settings).max_particles;
             assert_eq!(pool.to_string(), option.value);
-            assert_eq!(pool % crate::CORONA_RANGE_ALIGNMENT, 0);
         }
     }
 }

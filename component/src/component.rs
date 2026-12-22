@@ -1,57 +1,57 @@
 //! A particle emitter: GPU particles (the Corona pass) spawned at the owner
 //! (Pulsar-Native #1059).
 //!
-//! Particles spawn at the owner's position (a point, or anywhere inside a
-//! sphere around it), fly with the authored velocity in world space, fall by
-//! the authored gravity, and fade from the start colour and size to the end
-//! ones over their lifetime. Each particle is a camera-facing sprite: one
-//! cell of the Corona pass's built-in 4×4 atlas (`sprite`: 0-3 soft blobs,
-//! 4-7 rings, 8-11 stars, 12-15 sparkles).
+//! It plays an effect file ([`crate::effect`]): up to
+//! `PARTICLE_EFFECT_EMITTERS` emitters together, with bursts, curves and
+//! images of their own. With no file it plays one emitter made of its own
+//! fields ([`ParticleEmitterComponent::emitter`]), so both reach the renderer
+//! the same way.
 //!
-//! `max_particles` is how many particles the emitter may have alive at
-//! once: its share of the pass's shared particle pool. The pool, the
-//! emitter's place in it and its spawn cursor are runtime state, never
-//! authored: SceneDB derives a [`CoronaEmitterSourceRow`](crate::CoronaEmitterSourceRow)
-//! from the authored value, and the environment join gates it on the
-//! instance and its owner's visibility, places it at the owner and allocates
-//! its range of the pool on the GPU, clamped when the pool is full.
+//! The particles themselves, the shared pool they live in and what each
+//! component has fired so far are the pass's, never authored: SceneDB derives
+//! a component's rows from the authored value (see the crate's root), and the
+//! plugin's join places them at the owner.
 
 use engine_class_derive::{engine_class, world_component};
-use pulsar_reflection::Reflectable;
-use serde::{Deserialize, Serialize};
+use helio_component::asset_paths::TexturePath;
+use helio_component::texture_assets::{BoundTexture, bind_texture, collect_texture};
+use pulsar_scenedb::AssetView;
+use pulsar_scenedb::handle_ledger::HandleId;
+
+use crate::effect::{BoundEffect, ParticleEffectPath, effect_asset_id};
+use crate::emitter::{ColorKey, ParticleEmitter, ParticleEmitterShape, SizeKey};
 
 /// The class name scripts and level files use.
 pub const PARTICLE_EMITTER_CLASS_NAME: &str = "ParticleEmitterComponent";
 
-/// Where particles spawn, around the owner's position.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Reflectable)]
-pub enum ParticleEmitterShape {
-    /// At the owner's position.
-    Point,
-    /// Anywhere inside a sphere of `spawn_radius` around it.
-    Sphere,
-}
-
-impl Default for ParticleEmitterShape {
-    fn default() -> Self {
-        Self::Point
-    }
-}
-
 #[engine_class(category = "Rendering", clone, debug, serialize, deserialize)]
+#[category("Effect", category_color = "#D9643A")]
 #[category("Particles", category_color = "#D9643A")]
+#[category("Shape", category_color = "#D9643A")]
 #[category("Motion", category_color = "#D9643A")]
+#[category("Collision", category_color = "#D9643A")]
 #[category("Appearance", category_color = "#C7853B")]
+#[category("Image", category_color = "#C7853B")]
 #[serde(default)]
 pub struct ParticleEmitterComponent {
-    #[property(category = "Particles")]
+    #[property(category = "Effect")]
     pub enabled: bool,
-    /// Whether it spawns at its rate. Off, it spawns only bursts; the
-    /// particles it has live out their lives.
-    #[property(category = "Particles")]
+    /// Whether it spawns by itself. Off, it spawns only bursts; the particles
+    /// it has live out their lives.
+    #[property(category = "Effect")]
     pub emitting: bool,
-    /// Most particles alive at once: the emitter's share of the shared
-    /// particle pool.
+    /// The effect file it plays, instead of the one emitter the fields below
+    /// make.
+    #[property(category = "Effect")]
+    pub effect: ParticleEffectPath,
+    /// Multiplies the size of every particle.
+    #[property(min = 0.0, max = 1000.0, step = 0.05, category = "Effect")]
+    pub effect_scale: f32,
+    /// Multiplies the colour and opacity of every particle.
+    #[property(category = "Effect")]
+    pub effect_tint: [f32; 4],
+
+    /// Most particles alive at once.
     #[property(min = 1.0, max = 262144.0, step = 1.0, category = "Particles")]
     pub max_particles: u32,
     /// Particles spawned per second.
@@ -63,38 +63,128 @@ pub struct ParticleEmitterComponent {
     /// Random spread of the lifetime (plus or minus, seconds).
     #[property(min = 0.0, max = 600.0, step = 0.1, category = "Particles")]
     pub lifetime_variation: f32,
-    #[property(category = "Particles")]
+
+    #[property(category = "Shape")]
     pub shape: ParticleEmitterShape,
-    /// The sphere's radius (`Sphere` shape).
-    #[property(min = 0.0, max = 100000.0, step = 0.1, category = "Particles")]
+    /// Radius of a sphere, a cone's base or a ring.
+    #[property(min = 0.0, max = 100000.0, step = 0.1, category = "Shape")]
     pub spawn_radius: f32,
-    /// Velocity at spawn, in world space (m/s).
+    /// Full size of a box.
+    #[property(category = "Shape")]
+    pub spawn_extents: [f32; 3],
+    /// Degrees from a cone's middle to its side.
+    #[property(min = 0.0, max = 180.0, step = 1.0, category = "Shape")]
+    pub cone_angle: f32,
+    /// How thick a ring is.
+    #[property(min = 0.0, max = 100000.0, step = 0.1, category = "Shape")]
+    pub ring_thickness: f32,
+    /// Turn the shape and the velocity with the owner.
+    #[property(category = "Shape")]
+    pub turn_with_owner: bool,
+
+    /// Velocity at spawn (m/s): in world space, or the owner's with
+    /// `turn_with_owner`.
     #[property(category = "Motion")]
     pub velocity: [f32; 3],
     /// Random spread of each velocity component (plus or minus).
     #[property(category = "Motion")]
     pub velocity_variation: [f32; 3],
+    /// Speed away from the shape's middle at spawn (m/s; along a cone's side).
+    #[property(min = -1000.0, max = 1000.0, step = 0.1, category = "Motion")]
+    pub outward_speed: f32,
     /// Vertical acceleration (m/s²; negative falls).
     #[property(min = -1000.0, max = 1000.0, step = 0.1, category = "Motion")]
     pub gravity: f32,
+    /// How fast the air slows them (share of the speed per second).
+    #[property(min = 0.0, max = 100.0, step = 0.1, category = "Motion")]
+    pub drag: f32,
+    /// How hard swirling air pushes them (m/s²).
+    #[property(min = 0.0, max = 1000.0, step = 0.1, category = "Motion")]
+    pub turbulence: f32,
+    /// Metres of one swirl.
+    #[property(min = 0.01, max = 1000.0, step = 0.1, category = "Motion")]
+    pub turbulence_size: f32,
+    /// Live particles move with the owner.
+    #[property(category = "Motion")]
+    pub follow_owner: bool,
+
+    /// Particles meet the scene's colliders.
+    #[property(category = "Collision")]
+    pub collide: bool,
+    /// Share of the speed into a surface they leave it with.
+    #[property(min = 0.0, max = 1.0, step = 0.05, category = "Collision")]
+    pub bounce: f32,
+    /// How much a surface slows what slides along it: 0 slips, 1 grips.
+    #[property(min = 0.0, max = 1.0, step = 0.05, category = "Collision")]
+    pub friction: f32,
+
     /// Sprite size (world units) at spawn and at the end of its life.
     #[property(min = 0.0, max = 1000.0, step = 0.01, category = "Appearance")]
     pub start_size: f32,
     #[property(min = 0.0, max = 1000.0, step = 0.01, category = "Appearance")]
     pub end_size: f32,
+    /// Random spread of the size, as a share of it.
+    #[property(min = 0.0, max = 1.0, step = 0.05, category = "Appearance")]
+    pub size_variation: f32,
     /// Colour and opacity at spawn and at the end of its life.
     #[property(category = "Appearance")]
     pub start_color: [f32; 4],
     #[property(category = "Appearance")]
     pub end_color: [f32; 4],
-    /// The built-in atlas cell (0-15).
-    #[property(min = 0.0, max = 15.0, step = 1.0, category = "Appearance")]
+    /// Multiplies the colour; above 1 glows.
+    #[property(min = 0.0, max = 100000.0, step = 0.1, category = "Appearance")]
+    pub brightness: f32,
+    /// 0 covers what is behind it (smoke), 1 only adds light (fire).
+    #[property(min = 0.0, max = 1.0, step = 0.05, category = "Appearance")]
+    pub additive: f32,
+    /// How much of its colour is the scene's light on it: 0 keeps its own.
+    #[property(min = 0.0, max = 1.0, step = 0.05, category = "Appearance")]
+    pub lighting: f32,
+    /// Metres in front of a surface over which it fades out (0: a hard edge).
+    #[property(min = 0.0, max = 100.0, step = 0.05, category = "Appearance")]
+    pub softness: f32,
+    /// Seconds of its velocity a sprite is stretched along.
+    #[property(min = 0.0, max = 10.0, step = 0.01, category = "Appearance")]
+    pub stretch: f32,
+    /// Random spread of the angle at spawn (degrees, plus or minus).
+    #[property(min = 0.0, max = 180.0, step = 1.0, category = "Appearance")]
+    pub rotation_variation: f32,
+    /// Random spread of the turning (degrees per second, plus or minus).
+    #[property(min = 0.0, max = 3600.0, step = 1.0, category = "Appearance")]
+    pub spin_variation: f32,
+
+    /// The built-in sprite (0-3 soft blobs, 4-7 rings, 8-11 stars, 12-15
+    /// sparkles, 16-19 smoke, 20-23 flames), with no image.
+    #[property(min = 0.0, max = 23.0, step = 1.0, category = "Image")]
     pub sprite: u32,
+    /// Image to draw (project-relative path). Empty: the built-in sprite.
+    #[property(category = "Image")]
+    pub texture: TexturePath,
+    /// Frames across the image, for a sheet played over a particle's life.
+    #[property(min = 1, max = 255, category = "Image")]
+    pub flipbook_columns: u32,
+    /// Frames down the image.
+    #[property(min = 1, max = 255, category = "Image")]
+    pub flipbook_rows: u32,
+    /// Frames per second (0: the whole sheet once over a particle's life).
+    #[property(min = 0.0, max = 240.0, step = 1.0, category = "Image")]
+    pub flipbook_rate: f32,
+
     /// Every particle bursts have asked for since the component was made
     /// (wrapping). The pass spawns the ones it has not yet, so several bursts
     /// in one frame add up. Runtime state, not authored.
     #[serde(skip)]
     pub burst_total: u32,
+    /// Times scripts restarted it (wrapping): the pass starts over when it
+    /// changes. Runtime state, not authored.
+    #[serde(skip)]
+    pub restarts: u32,
+    /// The image `texture` names, as the world loaded it. Never authored.
+    #[serde(skip)]
+    pub image: BoundTexture,
+    /// The effect `effect` names, as the world loaded it. Never authored.
+    #[serde(skip)]
+    pub loaded: BoundEffect,
 }
 
 impl Default for ParticleEmitterComponent {
@@ -102,71 +192,125 @@ impl Default for ParticleEmitterComponent {
         Self {
             enabled: true,
             emitting: true,
+            effect: ParticleEffectPath::default(),
+            effect_scale: 1.0,
+            effect_tint: [1.0; 4],
             max_particles: 1024,
             emit_rate: 100.0,
             lifetime: 2.0,
             lifetime_variation: 0.5,
             shape: ParticleEmitterShape::Point,
             spawn_radius: 0.5,
+            spawn_extents: [1.0; 3],
+            cone_angle: 25.0,
+            ring_thickness: 0.1,
+            turn_with_owner: false,
             velocity: [0.0, 1.0, 0.0],
             velocity_variation: [0.5, 0.2, 0.5],
+            outward_speed: 0.0,
             gravity: 0.0,
+            drag: 0.0,
+            turbulence: 0.0,
+            turbulence_size: 2.0,
+            follow_owner: false,
+            collide: false,
+            bounce: 0.4,
+            friction: 0.2,
             start_size: 0.2,
             end_size: 0.05,
+            size_variation: 0.0,
             start_color: [1.0, 1.0, 1.0, 1.0],
             end_color: [1.0, 1.0, 1.0, 0.0],
+            brightness: 1.0,
+            additive: 0.0,
+            lighting: 0.0,
+            softness: 0.1,
+            stretch: 0.0,
+            rotation_variation: 0.0,
+            spin_variation: 0.0,
             sprite: 0,
+            texture: TexturePath::default(),
+            flipbook_columns: 1,
+            flipbook_rows: 1,
+            flipbook_rate: 0.0,
             burst_total: 0,
+            restarts: 0,
+            image: BoundTexture::default(),
+            loaded: BoundEffect::default(),
         }
     }
 }
 
 impl ParticleEmitterComponent {
-    /// The Corona pass row in the owner's space: every authored field, with
-    /// the transform and particle offset left zero for the environment join
-    /// and `particle_count` the requested range (clamped to
-    /// `CORONA_MAX_PARTICLES_PER_EMITTER`). A disabled emitter's row is
-    /// zero, which the join skips.
-    pub fn to_row(&self) -> helio_pass_corona::GpuCoronaEmitter {
-        if !self.enabled {
-            return bytemuck::Zeroable::zeroed();
-        }
-        let shape = match self.shape {
-            ParticleEmitterShape::Point => helio_pass_corona::CoronaEmitterShape::Point,
-            ParticleEmitterShape::Sphere => helio_pass_corona::CoronaEmitterShape::Sphere {
-                radius: self.spawn_radius.max(0.0),
-            },
-        };
-        let mut row = helio_pass_corona::CoronaEmitterDescriptor {
-            max_particles: self
-                .max_particles
-                .clamp(1, helio_pass_corona::CORONA_MAX_PARTICLES_PER_EMITTER),
-            emit_rate: self.emit_rate.max(0.0),
-            lifetime: self.lifetime.max(0.01),
-            lifetime_variation: self.lifetime_variation.max(0.0),
-            start_size: [self.start_size.max(0.0); 2],
-            end_size: [self.end_size.max(0.0); 2],
-            start_color: self.start_color,
-            end_color: self.end_color,
+    /// The one emitter its own fields make, played with no effect file.
+    pub fn emitter(&self) -> ParticleEmitter {
+        let size = self.start_size.max(self.end_size);
+        let share = |of: f32| if size > 0.0 { of / size } else { 0.0 };
+        ParticleEmitter {
+            max_particles: self.max_particles,
+            rate: self.emit_rate,
+            lifetime: self.lifetime,
+            lifetime_variation: self.lifetime_variation,
+            shape: self.shape,
+            radius: self.spawn_radius,
+            extents: self.spawn_extents,
+            angle: self.cone_angle,
+            thickness: self.ring_thickness,
+            turn_with_owner: self.turn_with_owner,
             velocity: self.velocity,
-            velocity_variation: self.velocity_variation.map(f32::abs),
-            gravity: self.gravity,
-            shape,
-            texture_index: self.sprite.min(15) as i32,
-            position: [0.0; 3],
+            velocity_variation: self.velocity_variation,
+            outward: self.outward_speed,
+            acceleration: [0.0, self.gravity, 0.0],
+            drag: self.drag,
+            turbulence: self.turbulence,
+            turbulence_size: self.turbulence_size,
+            follow_owner: self.follow_owner,
+            collide: self.collide,
+            bounce: self.bounce,
+            friction: self.friction,
+            size,
+            size_variation: self.size_variation,
+            size_over_life: vec![
+                SizeKey {
+                    life: 0.0,
+                    size: share(self.start_size),
+                },
+                SizeKey {
+                    life: 1.0,
+                    size: share(self.end_size),
+                },
+            ],
+            color_over_life: vec![
+                ColorKey {
+                    life: 0.0,
+                    color: self.start_color,
+                },
+                ColorKey {
+                    life: 1.0,
+                    color: self.end_color,
+                },
+            ],
+            brightness: self.brightness,
+            additive: self.additive,
+            lighting: self.lighting,
+            softness: self.softness,
+            stretch: self.stretch,
+            rotation_variation: self.rotation_variation,
+            spin_variation: self.spin_variation,
+            sprite: self.sprite,
+            texture: self.texture.clone(),
+            flipbook_columns: self.flipbook_columns,
+            flipbook_rows: self.flipbook_rows,
+            flipbook_rate: self.flipbook_rate,
+            ..ParticleEmitter::default()
         }
-        .to_gpu();
-        row.transform = [[0.0; 4]; 4];
-        row.extras[3] = if self.emitting { 1.0 } else { 0.0 };
-        // The pass reads the running burst total from the first spare word.
-        row._pad[0] = f32::from_bits(self.burst_total);
-        row
     }
 }
 
 #[pulsar_scenedb::component_methods]
 impl ParticleEmitterComponent {
-    /// Spawn `count` particles at once, as well as any the rate spawns.
+    /// Spawn `count` particles at once, as well as any it spawns by itself. A
+    /// disabled one spawns none, nor when it is enabled later.
     #[world_method(category = "Particles")]
     fn burst(
         world: &mut pulsar_scenedb::World,
@@ -177,11 +321,13 @@ impl ParticleEmitterComponent {
         let mut emitter = world
             .get_mut::<ParticleEmitterComponent>(entity)
             .ok_or("ParticleEmitterComponent is missing")?;
-        emitter.burst_total = emitter.burst_total.wrapping_add(count);
+        if emitter.enabled {
+            emitter.burst_total = emitter.burst_total.wrapping_add(count);
+        }
         Ok(())
     }
 
-    /// Start or stop spawning at the emission rate.
+    /// Start or stop spawning by itself.
     #[world_method(category = "Particles")]
     fn set_spawning(
         world: &mut pulsar_scenedb::World,
@@ -194,47 +340,92 @@ impl ParticleEmitterComponent {
             .emitting = spawning;
         Ok(())
     }
+
+    /// Play it again from its start: its timed bursts and its run begin
+    /// anew. Particles already flying live out their lives.
+    #[world_method(category = "Particles")]
+    fn restart(
+        world: &mut pulsar_scenedb::World,
+        entity: pulsar_scenedb::Entity,
+    ) -> Result<(), String> {
+        let mut emitter = world
+            .get_mut::<ParticleEmitterComponent>(entity)
+            .ok_or("ParticleEmitterComponent is missing")?;
+        emitter.restarts = emitter.restarts.wrapping_add(1);
+        Ok(())
+    }
 }
 
 #[world_component]
 impl ParticleEmitterComponent {}
 
+/// The world counts the image and the effect it names as references of the
+/// component, whatever wrote the value, and binds them when they load: always
+/// these two, in this order.
+fn collect_handles(value: *const (), out: &mut Vec<HandleId>) {
+    // SAFETY: SceneDB reaches this only through `ParticleEmitterComponent`'s
+    // own `ComponentId`, with a pointer to a live value.
+    let emitter = unsafe { &*(value as *const ParticleEmitterComponent) };
+    collect_texture(&emitter.texture, out);
+    out.push(effect_asset_id(&emitter.effect).handle());
+}
+
+pulsar_scenedb::pulsar_reflection::inventory::submit! {
+    pulsar_scenedb::handle_ledger::HandleLedgerRegistration {
+        component_id: pulsar_scenedb::component_id::<ParticleEmitterComponent>,
+        collect_from_value: collect_handles,
+    }
+}
+
+/// How a component takes in what it names once it is loaded.
+pub fn register_bindings() {
+    pulsar_scenedb::register_binding::<ParticleEmitterComponent>(
+        helio_component::texture_assets::TEXTURE_ASSET_KIND,
+        |emitter: &mut ParticleEmitterComponent, view: &AssetView| {
+            bind_texture(&mut emitter.image, &emitter.texture, view, "particle");
+        },
+    );
+    pulsar_scenedb::register_binding::<ParticleEmitterComponent>(
+        crate::effect::PARTICLE_EFFECT_ASSET_KIND,
+        |emitter: &mut ParticleEmitterComponent, view: &AssetView| {
+            emitter.loaded.bind(&emitter.effect, view);
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// What a component's own fields said before it could play effects.
     #[test]
-    fn the_row_requests_its_pool_range_and_leaves_placement_to_the_join() {
-        let emitter = ParticleEmitterComponent {
+    fn its_own_fields_make_the_emitter_they_always_made() {
+        let row = ParticleEmitterComponent {
             max_particles: 500,
             shape: ParticleEmitterShape::Sphere,
             spawn_radius: 2.0,
+            gravity: -9.8,
+            start_size: 0.1,
+            end_size: 0.4,
+            start_color: [1.0, 0.0, 0.0, 1.0],
+            end_color: [0.0, 0.0, 1.0, 0.0],
             sprite: 9,
             ..Default::default()
-        };
-        let row = emitter.to_row();
-        assert_eq!(row.particle_count, 500);
-        assert_eq!(row.particle_offset, 0);
-        assert_eq!(row.transform, [[0.0; 4]; 4]);
-        assert_eq!(row.extras, [1.0, 2.0, 0.0, 1.0]);
-        assert_eq!(row.texture_index, 9);
-
-        let huge = ParticleEmitterComponent {
-            max_particles: u32::MAX,
-            ..Default::default()
-        };
-        assert_eq!(
-            huge.to_row().particle_count,
-            helio_pass_corona::CORONA_MAX_PARTICLES_PER_EMITTER
-        );
-        let disabled = ParticleEmitterComponent {
-            enabled: false,
-            ..Default::default()
-        };
-        assert!(
-            bytemuck::bytes_of(&disabled.to_row())
-                .iter()
-                .all(|byte| *byte == 0)
-        );
+        }
+        .emitter()
+        .to_row();
+        assert_eq!(row.max_particles, 500);
+        assert_eq!(row.shape, helio_pass_corona::emitter_shapes::SPHERE);
+        assert_eq!(row.shape_size[0], 2.0);
+        assert_eq!(row.acceleration, [0.0, -9.8, 0.0, 0.0]);
+        // From 0.1 to 0.4 across, as a full width and its curve.
+        assert_eq!((row.size, row.size_keys), (0.4, 2));
+        assert_eq!(row.size_curve[0], [0.0, 0.25, 1.0, 1.0]);
+        assert_eq!(row.colors[0], [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(row.colors[1], [0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(row.first_frame, 9);
+        // Unlit and in world space, as before.
+        assert_eq!([row.lighting, row.additive], [0.0, 0.0]);
+        assert_eq!(row.flags, 0);
     }
 }
