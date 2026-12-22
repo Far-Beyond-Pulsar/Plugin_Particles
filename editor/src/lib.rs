@@ -7,6 +7,8 @@
 //! own: a saved effect reloads in every open scene that plays it, so the
 //! level's viewport is the preview.
 
+rust_i18n::i18n!("locales", fallback = "en");
+
 pub mod cook;
 pub mod document;
 pub mod panel;

@@ -1,5 +1,6 @@
 //! An open effect: its file, its emitters, and the history of its edits.
 
+use rust_i18n::t;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -26,7 +27,17 @@ pub struct EffectEdit {
 
 impl UndoEntry for EffectEdit {
     fn label(&self) -> String {
-        self.label.clone()
+        // The step names are kept in English and translated as they are
+        // shown; a property's display name passes through.
+        match self.label.as_str() {
+            "Add emitter" => t!("Particles.List.Add").to_string(),
+            "Duplicate emitter" => t!("Particles.List.Duplicate").to_string(),
+            "Remove emitter" => t!("Particles.List.Remove").to_string(),
+            "Move emitter up" => t!("Particles.List.MoveUp").to_string(),
+            "Move emitter down" => t!("Particles.List.MoveDown").to_string(),
+            "Turn emitter on or off" => t!("Particles.History.Toggle").to_string(),
+            other => other.to_string(),
+        }
     }
 
     fn merge(&mut self, next: &Self) -> bool {

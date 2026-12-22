@@ -1,0 +1,20 @@
+# particles plugin, effect editor UI - zh-CN
+
+Particles.Panel.Emitter: 发射器
+Particles.Button.Save: 保存
+Particles.Button.SaveTooltip: 保存 (Ctrl+S)。正在播放它的已打开关卡会显示保存后的效果
+Particles.Button.Undo: 撤销 (Ctrl+Z)
+Particles.Button.Redo: 重做 (Ctrl+Shift+Z)
+Particles.Error.Unreadable: 无法读取此文件，保持原样：%{error}
+Particles.Error.Save: 无法保存：%{error}
+Particles.List.Add: 添加发射器
+Particles.List.Duplicate: 复制发射器
+Particles.List.MoveUp: 上移发射器
+Particles.List.MoveDown: 下移发射器
+Particles.List.Remove: 移除发射器
+Particles.List.Toggle: 启用或停用此发射器
+Particles.Panel.EmitterNumber: 发射器 %{number}
+Particles.Panel.Emitters: 发射器
+Particles.Panel.Effect: 粒子效果
+Particles.Panel.Empty: 效果会同时播放其所有发射器。请先添加一个。
+Particles.History.Toggle: 启用或停用发射器
