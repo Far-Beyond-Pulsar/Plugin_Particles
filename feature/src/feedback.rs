@@ -1,7 +1,8 @@
 //! The particles' texture feedback (`helio_mats::feedback`): the sprites of
-//! the frame before again, at a fraction of the resolution and into no
-//! target, noting which images they read and at what detail. The drawing
-//! itself records nothing, so a shader with side effects does not slow it.
+//! the frame before that have an image of the project's, drawn again at a
+//! fraction of the resolution and into no target, noting which images they
+//! read and at what detail. The drawing itself records nothing, so a shader
+//! with side effects does not slow it.
 
 use std::sync::{Arc, Mutex};
 

@@ -8,7 +8,8 @@ use helio_core::cmd::CommandRecorder;
 use helio_frame_api::collision::{shape, PlacedCollider};
 use wgpu::util::DeviceExt;
 
-use crate::sim::{SimFrame, SimInputs, Simulation};
+use crate::shade::{LightFrame, LightInputs, NoLight, Shading};
+use crate::sim::{SimFrame, SimInputs, Simulated, Simulation};
 use crate::{
     emitter_flags, emitter_shapes, instance_flags, ParticleEmitterRow, ParticleInstanceRow,
     MAX_PARTICLE_INSTANCES, PARTICLE_EFFECT_EMITTERS,
@@ -83,6 +84,21 @@ impl Player {
 
     /// One step with `placed` as the join's packed rows.
     fn step(&mut self, placed: &[ParticleInstanceRow]) {
+        self.step_then(placed, |_, _, _, _, _| {});
+    }
+
+    /// [`Self::step`], and `then` recorded after it.
+    fn step_then(
+        &mut self,
+        placed: &[ParticleInstanceRow],
+        then: impl FnOnce(
+            &wgpu::Device,
+            &wgpu::Queue,
+            &mut CommandRecorder<'_>,
+            &SimInputs<'_>,
+            Simulated<'_>,
+        ),
+    ) {
         let buffer = |bytes: &[u8]| {
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -97,23 +113,33 @@ impl Player {
         let effects = buffer(bytemuck::cast_slice(&self.effects));
         let emitters = buffer(bytemuck::cast_slice(&self.emitters));
         let colliders = buffer(bytemuck::cast_slice(&self.colliders));
+        let inputs = SimInputs {
+            instances: &instances,
+            effects: &effects,
+            emitters: &emitters,
+            colliders: &colliders,
+        };
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut cmds = CommandRecorder::from_encoder(&mut encoder);
         self.sim.step(
             &self.device,
             &self.queue,
-            &mut CommandRecorder::from_encoder(&mut encoder),
-            &SimInputs {
-                instances: &instances,
-                effects: &effects,
-                emitters: &emitters,
-                colliders: &colliders,
-            },
+            &mut cmds,
+            &inputs,
             SimFrame {
                 dt: DT,
                 origin_shift: self.origin_shift,
                 ..Zeroable::zeroed()
             },
         );
+        then(
+            &self.device,
+            &self.queue,
+            &mut cmds,
+            &inputs,
+            self.sim.result(),
+        );
+        drop(cmds);
         self.queue.submit([encoder.finish()]);
     }
 
@@ -280,6 +306,95 @@ fn emitters_share_the_pool() {
     // Gone, its slots are free again (`alive` checks the counts).
     player.step(&[playing]);
     assert!(player.alive().len() < 300);
+}
+
+/// The texture feedback draws the particles in view that have an image of the
+/// project's, and no other: not those of the built-in sprites, not those whose
+/// image is still loading (they are not drawn at all).
+#[test]
+fn the_feedback_draws_what_has_an_image() {
+    const IMAGE: u32 = 3;
+    let still = still();
+    let Some(mut player) = Player::new(&[&[still], &[still], &[still]]) else {
+        return;
+    };
+    let mut shading = Shading::new(&player.device);
+    shading.set_capacity(&player.device, POOL);
+    let none = NoLight::new(&player.device);
+    let view = glam::Mat4::look_at_rh(glam::Vec3::Z * 10.0, glam::Vec3::ZERO, glam::Vec3::Y);
+    let proj = helio_core::depth::perspective(1.0, 1.0, 0.1);
+    let camera = helio_core::GpuCameraUniforms {
+        view: view.to_cols_array(),
+        view_proj: (proj * view).to_cols_array(),
+        position_near: [0.0, 0.0, 10.0, 0.1],
+        forward_far: [0.0, 0.0, -1.0, 100.0],
+        ..Zeroable::zeroed()
+    };
+    let camera = player
+        .device
+        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&[camera; 2]),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+    let with = |row, count, texture| {
+        let mut placed = at(row, [0.0; 3], count);
+        placed.textures = [texture; PARTICLE_EFFECT_EMITTERS];
+        placed
+    };
+    let placed = |bursts: [u32; 3]| {
+        [
+            with(0, bursts[0], IMAGE),
+            with(1, bursts[1], crate::NO_TEXTURE),
+            with(2, bursts[2], crate::PENDING_TEXTURE),
+        ]
+    };
+    // The components are met first; what they are asked for after that plays.
+    player.step(&placed([0; 3]));
+    player.step_then(
+        &placed([40, 25, 10]),
+        |device, queue, cmds, rows, particles| {
+            shading.record(
+                device,
+                queue,
+                cmds,
+                &camera,
+                rows,
+                particles,
+                LightInputs {
+                    lights: &none.lights,
+                    zbins: &none.zbins,
+                    shadow_matrices: &none.shadow_matrices,
+                    shadow_atlas: &none.shadow_atlas,
+                    static_shadow_atlas: &none.shadow_atlas,
+                    sky_frame: &none.sky_frame,
+                    sky_table: &none.sky_table,
+                    gi_frame: &none.gi_frame,
+                    gi_probes: &none.gi_probes,
+                },
+                LightFrame::zeroed(),
+                &mut |_, _, _| {},
+            );
+        },
+    );
+    assert_eq!(player.alive().len(), 75);
+    let seen = player.read(&shading.seen);
+    let args = &seen[4..];
+    assert_eq!(&args[6..10], &[6, 65, 0, 0], "drawn: all but the loading");
+    assert_eq!(&args[10..14], &[6, 40, 0, 0], "fed back: those with one");
+    let drawn = shading.sprites();
+    let sprites = player.read(&drawn.sprites);
+    let words = crate::shade::SPRITE_BYTES as usize / 4;
+    let mut listed = player.read(&drawn.textured);
+    listed.truncate(40);
+    // WGSL `ParticleSprite::texture`.
+    let textures = listed
+        .iter()
+        .map(|&slot| sprites[slot as usize * words + 8]);
+    assert!(textures.eq([IMAGE; 40]));
+    listed.sort_unstable();
+    listed.dedup();
+    assert_eq!(listed.len(), 40, "each once");
 }
 
 /// Timed bursts play at their times, once a run, for as many runs as there

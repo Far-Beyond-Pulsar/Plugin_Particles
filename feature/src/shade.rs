@@ -15,11 +15,13 @@ use crate::sim::{SimInputs, Simulated, LIVE_ARGS_AT};
 pub(crate) const SPRITE_BYTES: u64 = 64;
 /// `Seen`'s bytes before its arguments.
 const SEEN_ARGS_AT: u64 = 16;
-/// Its arguments' bytes: the lighting dispatch, the sort's, the draw.
-const ARGS_BYTES: u64 = 48;
+/// Its arguments' bytes: the lighting dispatch, the sort's, the draw, the
+/// texture feedback's draw.
+const ARGS_BYTES: u64 = 64;
 const LIGHT_ARGS_AT: u64 = 0;
 const SORT_ARGS_AT: u64 = 12;
 pub(crate) const DRAW_ARGS_AT: u64 = 24;
+pub(crate) const FEEDBACK_ARGS_AT: u64 = 40;
 
 // `particle_shade.wgsl`'s `SORT_BLOCK`.
 const _: () = assert!(RADIX_SORT_BLOCK == 256);
@@ -64,7 +66,7 @@ pub(crate) struct NoLight {
 }
 
 impl NoLight {
-    fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
         let zeros = |label, bytes, usage| gpu_buffer(device, label, bytes, usage);
         Self {
             lights: zeros(
@@ -119,6 +121,7 @@ struct Sprites {
     sprites: wgpu::Buffer,
     keys: [wgpu::Buffer; 2],
     order: [wgpu::Buffer; 2],
+    textured: wgpu::Buffer,
     sort: RadixSortBinds,
 }
 
@@ -136,7 +139,8 @@ pub(crate) struct Shading {
     groups: [Group; 2],
     light_group: Group,
     light_frame: wgpu::Buffer,
-    seen: wgpu::Buffer,
+    /// WGSL `Seen`.
+    pub seen: wgpu::Buffer,
     sort_frame: wgpu::Buffer,
     args: wgpu::Buffer,
     sprites: Sprites,
@@ -168,6 +172,7 @@ impl Shading {
             "Particle Shading",
             &[
                 read, read, read, read, read, read, read, read, write, write, write, write, write,
+                write,
             ]
             .map(compute),
         );
@@ -305,6 +310,7 @@ impl Shading {
                 (&sprites.order[0]).into(),
                 (&self.seen).into(),
                 (&self.sort_frame).into(),
+                (&sprites.textured).into(),
             ],
         );
         scope(cmds, "Particles: shade", true);
@@ -372,17 +378,20 @@ impl Shading {
         DrawnSprites {
             sprites: self.sprites.sprites.clone(),
             order: self.sprites.order[0].clone(),
+            textured: self.sprites.textured.clone(),
             args: self.args.clone(),
         }
     }
 }
 
-/// What a frame's sprites are drawn from: the draw's arguments at
-/// [`DRAW_ARGS_AT`] of `args`.
+/// What a frame's sprites are drawn from: all of them back to front with the
+/// arguments at [`DRAW_ARGS_AT`] of `args`, those with an image of the
+/// project's with the arguments at [`FEEDBACK_ARGS_AT`].
 #[derive(Clone, PartialEq)]
 pub(crate) struct DrawnSprites {
     pub sprites: wgpu::Buffer,
     pub order: wgpu::Buffer,
+    pub textured: wgpu::Buffer,
     pub args: wgpu::Buffer,
 }
 
@@ -398,7 +407,7 @@ impl Sprites {
                 device,
                 label,
                 u64::from(capacity) * bytes,
-                BufferUsages::STORAGE,
+                BufferUsages::STORAGE | BufferUsages::COPY_SRC,
             )
         };
         let keys = [of("Particle Keys", 4), of("Particle Keys Scratch", 4)];
@@ -415,6 +424,7 @@ impl Sprites {
             sprites: of("Particle Sprites", SPRITE_BYTES),
             keys,
             order,
+            textured: of("Particle Textured Sprites", 4),
             sort,
         }
     }
