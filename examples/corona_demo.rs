@@ -2,6 +2,13 @@
 //! explosion that plays again every few seconds, behind them a fountain of a
 //! quarter of a million particles.
 //!
+//! `CORONA_SCENE` picks another scene, for the render regression cases
+//! (`regression/cases.toml`): `effects` without the fountain, `fountains:<n>`
+//! that many fountains and nothing else, `inside_smoke` the camera among
+//! nine smoke columns (large particles over the whole frame). `HELIO_WINDOW_WIDTH` and
+//! `HELIO_WINDOW_HEIGHT` set the window's size in pixels. Captured with
+//! `HELIO_CAPTURE` it runs at a fixed step, the camera still.
+//!
 //! Controls:
 //!   WASD        — fly
 //!   Space/Shift — up/down
@@ -31,6 +38,54 @@ use winit::{
 const LOOK_SENS: f32 = 0.002;
 const FLY_SPEED: f32 = 5.0;
 const DRAG: f32 = 8.0;
+/// The explosion plays again after this many seconds of the frame clock.
+const EXPLOSION_EVERY: f64 = 6.0;
+
+// ── scenes ────────────────────────────────────────────────────────────────────
+
+/// What `CORONA_SCENE` asks for.
+#[derive(Clone, Copy, PartialEq)]
+enum Scene {
+    /// The example effects and a fountain behind them.
+    All,
+    /// The example effects.
+    Effects,
+    /// Fountains only, for the cost of many small particles.
+    Fountains(u32),
+    /// The camera in the smoke, for the cost of large ones.
+    InsideSmoke,
+}
+
+impl Scene {
+    fn from_env() -> Self {
+        let Ok(name) = std::env::var("CORONA_SCENE") else {
+            return Self::All;
+        };
+        match name.split_once(':') {
+            Some(("fountains", n)) => {
+                Self::Fountains(n.parse().expect("CORONA_SCENE=fountains:<number>"))
+            }
+            None if name == "effects" => Self::Effects,
+            None if name == "inside_smoke" => Self::InsideSmoke,
+            _ => panic!("CORONA_SCENE: no scene `{name}`"),
+        }
+    }
+
+    /// The camera's position and pitch.
+    fn camera(self) -> (Vec3, f32) {
+        match self {
+            Self::All => (Vec3::new(0.0, 4.0, 12.0), -0.3),
+            Self::Effects => (Vec3::new(0.0, 1.6, 9.0), -0.06),
+            Self::Fountains(_) => (Vec3::new(0.0, 5.0, 14.0), -0.1),
+            Self::InsideSmoke => (Vec3::new(0.0, 2.2, 1.2), 0.0),
+        }
+    }
+}
+
+/// A window side from the environment, in pixels.
+fn pixels(name: &str) -> Option<u32> {
+    std::env::var(name).ok()?.parse().ok()
+}
 
 // ── app ───────────────────────────────────────────────────────────────────────
 
@@ -58,8 +113,9 @@ struct AppState {
     // SceneDB owns the effects (and the floor and the sun spawned during
     // setup) for the lifetime of the app.
     scene_db: pulsar_scenedb::SceneDb,
-    explosion: pulsar_scenedb::Entity,
-    exploded: std::time::Instant,
+    explosion: Option<pulsar_scenedb::Entity>,
+    /// The frame clock when the explosion last started.
+    exploded: f64,
 }
 
 impl App {
@@ -111,15 +167,14 @@ impl ApplicationHandler for App {
             return;
         }
 
-        let window = Arc::new(
-            event_loop
-                .create_window(
-                    Window::default_attributes()
-                        .with_title("Helio: particle effects")
-                        .with_inner_size(winit::dpi::LogicalSize::new(1600u32, 900u32)),
-                )
-                .expect("create window"),
-        );
+        let attributes = Window::default_attributes().with_title("Helio: particle effects");
+        let attributes = match (pixels("HELIO_WINDOW_WIDTH"), pixels("HELIO_WINDOW_HEIGHT")) {
+            (Some(w), Some(h)) => attributes.with_inner_size(winit::dpi::PhysicalSize::new(w, h)),
+            _ => attributes.with_inner_size(winit::dpi::LogicalSize::new(1600u32, 900u32)),
+        };
+        let window = Arc::new(event_loop.create_window(attributes).expect("create window"));
+        let capture = common::SurfaceCapture::from_env();
+        let scene = Scene::from_env();
 
         let size = window.inner_size();
         let mut graphics = pollster::block_on(helio::HelioGraphicsContext::new(
@@ -128,7 +183,7 @@ impl ApplicationHandler for App {
             size.height.max(1),
             helio::HelioGraphicsConfig {
                 vr_support: true,
-                surface_usage: common::SurfaceCapture::from_env().usage(),
+                surface_usage: capture.usage(),
                 application_name: "Corona Demo".into(),
                 ..Default::default()
             },
@@ -154,6 +209,7 @@ impl ApplicationHandler for App {
             .with_graph(common::preset())
             .build_with_graphics_context(&mut graphics)
             .expect("Helio renderer");
+        capture.configure(&mut renderer);
         let surface = graphics.surface;
 
         // ── Sky + lighting ───────────────────────────────────────────────────
@@ -202,38 +258,61 @@ impl ApplicationHandler for App {
         .expect("floor object placement");
 
         let world = &mut scene_db.world;
-        for (x, text) in [
-            (-6.0, include_str!("../examples_assets/Fire.particles")),
-            (-3.0, include_str!("../examples_assets/Smoke.particles")),
-            (0.0, include_str!("../examples_assets/Sparks.particles")),
-        ] {
-            common::spawn_effect(world, [x, -0.45, 0.0], &shipped(text));
+        let mut explosion = None;
+        match scene {
+            Scene::All | Scene::Effects => {
+                for (x, text) in [
+                    (-6.0, include_str!("../examples_assets/Fire.particles")),
+                    (-3.0, include_str!("../examples_assets/Smoke.particles")),
+                    (0.0, include_str!("../examples_assets/Sparks.particles")),
+                ] {
+                    common::spawn_effect(world, [x, -0.45, 0.0], &shipped(text));
+                }
+                explosion = Some(common::spawn_effect(
+                    world,
+                    [6.0, 0.0, 0.0],
+                    &shipped(include_str!("../examples_assets/Explosion.particles")),
+                ));
+                if scene == Scene::All {
+                    common::spawn_effect(world, [0.0, -0.5, -12.0], &[fountain()]);
+                }
+            }
+            Scene::Fountains(count) => {
+                for i in 0..count {
+                    // Rows of four, 6 m apart, away from the camera.
+                    let across = (i % 4) as f32 - (count.min(4) - 1) as f32 * 0.5;
+                    let at = [across * 6.0, -0.5, -6.0 * (i / 4) as f32];
+                    common::spawn_effect(world, at, &[fountain()]);
+                }
+            }
+            Scene::InsideSmoke => {
+                let smoke = shipped(include_str!("../examples_assets/Smoke.particles"));
+                for i in 0..9 {
+                    let at = [(i % 3) as f32 - 1.0, -0.45, (i / 3) as f32 - 1.0];
+                    common::spawn_effect(world, at, &smoke);
+                }
+            }
         }
-        let explosion = common::spawn_effect(
-            world,
-            [6.0, 0.0, 0.0],
-            &shipped(include_str!("../examples_assets/Explosion.particles")),
-        );
-        common::spawn_effect(world, [0.0, -0.5, -12.0], &[fountain()]);
+        let (cam_pos, pitch) = scene.camera();
 
         self.state = Some(AppState {
             window,
             surface,
-            capture: common::SurfaceCapture::from_env(),
+            capture,
             device,
             surface_format,
             renderer,
             last_frame: std::time::Instant::now(),
-            cam_pos: Vec3::new(0.0, 4.0, 12.0),
+            cam_pos,
             yaw: 0.0,
-            pitch: -0.3,
+            pitch,
             velocity: Vec3::ZERO,
             keys: HashSet::new(),
             cursor_grabbed: false,
             mouse_delta: (0.0, 0.0),
             scene_db,
             explosion,
-            exploded: std::time::Instant::now(),
+            exploded: 0.0,
         });
     }
 
@@ -364,9 +443,12 @@ impl ApplicationHandler for App {
                     200.0,
                 );
 
-                if state.exploded.elapsed().as_secs() >= 6 {
-                    state.exploded = now;
-                    common::restart_effect(&mut state.scene_db.world, state.explosion);
+                let clock = state.renderer.frame_clock();
+                if let Some(explosion) = state.explosion {
+                    if clock - state.exploded >= EXPLOSION_EVERY {
+                        state.exploded = clock;
+                        common::restart_effect(&mut state.scene_db.world, explosion);
+                    }
                 }
 
                 // ── Render ────────────────────────────────────────────────────

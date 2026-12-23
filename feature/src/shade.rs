@@ -34,6 +34,9 @@ pub(crate) struct LightFrame {
     pub has_probes: u32,
 }
 
+/// Begins (`true`) or ends a named GPU timing scope, outside any pass.
+pub(crate) type Scope<'a> = dyn FnMut(&mut CommandRecorder<'_>, &'static str, bool) + 'a;
+
 /// The frame's lights and surroundings.
 pub(crate) struct LightInputs<'a> {
     pub lights: &'a wgpu::Buffer,
@@ -280,6 +283,7 @@ impl Shading {
         particles: Simulated<'_>,
         lights: LightInputs<'_>,
         light_frame: LightFrame,
+        scope: &mut Scope<'_>,
     ) {
         queue.write_buffer(&self.light_frame, 0, bytemuck::bytes_of(&light_frame));
         let sprites = &self.sprites;
@@ -303,6 +307,7 @@ impl Shading {
                 (&self.sort_frame).into(),
             ],
         );
+        scope(cmds, "Particles: shade", true);
         {
             let mut pass = cmds.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("Particles Shade"),
@@ -317,6 +322,7 @@ impl Shading {
             pass.dispatch_workgroups(1, 1, 1);
         }
         cmds.copy_buffer_to_buffer(&self.seen, SEEN_ARGS_AT, &self.args, 0, ARGS_BYTES);
+        scope(cmds, "Particles: shade", false);
         let group = self.light_group.of(
             device,
             "Particle Lighting",
@@ -338,6 +344,7 @@ impl Shading {
                 lights.gi_probes.into(),
             ],
         );
+        scope(cmds, "Particles: light", true);
         {
             let mut pass = cmds.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("Particles Light"),
@@ -347,12 +354,17 @@ impl Shading {
             pass.set_pipeline(&self.light);
             pass.dispatch_workgroups_indirect(&self.args, LIGHT_ARGS_AT);
         }
-        let mut pass = cmds.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("Particles Sort"),
-            timestamp_writes: None,
-        });
-        self.sort
-            .record(&mut pass, &self.sprites.sort, &self.args, SORT_ARGS_AT);
+        scope(cmds, "Particles: light", false);
+        scope(cmds, "Particles: sort", true);
+        {
+            let mut pass = cmds.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("Particles Sort"),
+                timestamp_writes: None,
+            });
+            self.sort
+                .record(&mut pass, &self.sprites.sort, &self.args, SORT_ARGS_AT);
+        }
+        scope(cmds, "Particles: sort", false);
     }
 
     /// The sprites and their order, back to front.

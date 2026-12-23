@@ -172,6 +172,7 @@ impl CoronaPass {
     /// Records the step, the sprites and their draw.
     fn record(&mut self, ctx: &mut PassContext, rows: &SimInputs<'_>) {
         let (device, queue, registry) = (ctx.device, ctx.queue, ctx.registry);
+        let camera = ctx.camera;
         let step = SimFrame {
             dt: self.dt,
             origin_shift: self.pending_shift.as_vec3().to_array(),
@@ -179,7 +180,9 @@ impl CoronaPass {
             ..bytemuck::Zeroable::zeroed()
         };
         let mut cmds = ctx.graphics_cmds();
+        ctx.begin_gpu_scope(&mut cmds, "Particles: simulate");
         self.simulation.step(device, queue, &mut cmds, rows, step);
+        ctx.end_gpu_scope(&mut cmds, "Particles: simulate");
         self.pending_shift = glam::DVec3::ZERO;
 
         let none = &self.shading.none;
@@ -242,7 +245,7 @@ impl CoronaPass {
             device,
             queue,
             &mut cmds,
-            ctx.camera,
+            camera,
             rows,
             self.simulation.result(),
             LightInputs {
@@ -257,6 +260,13 @@ impl CoronaPass {
                 gi_probes: &gi_probes,
             },
             light_frame,
+            &mut |cmds, name, begins| {
+                if begins {
+                    ctx.begin_gpu_scope(cmds, name);
+                } else {
+                    ctx.end_gpu_scope(cmds, name);
+                }
+            },
         );
 
         let sprites = self.shading.sprites();
@@ -285,6 +295,7 @@ impl CoronaPass {
             attachment(target, wgpu::LoadOp::Load),
             mask.and_then(|mask| attachment(mask, mask_load)),
         ];
+        ctx.begin_gpu_scope(&mut cmds, "Particles: draw");
         let mut pass = cmds.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Particles"),
             color_attachments: &attachments[..1 + usize::from(mask.is_some())],
@@ -299,7 +310,7 @@ impl CoronaPass {
             &mut pass,
             &sprites,
             &DrawInputs {
-                camera: ctx.camera,
+                camera,
                 depth: ctx.depth,
                 medium: self.media.and_then(|m| {
                     Some((
@@ -313,6 +324,7 @@ impl CoronaPass {
             },
         );
         drop(pass);
+        ctx.end_gpu_scope(&mut cmds, "Particles: draw");
         self.shared.publish(Some(sprites));
     }
 }

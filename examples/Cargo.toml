@@ -26,6 +26,7 @@ bytemuck = { workspace = true }
 env_logger = "0.11"
 glam = { workspace = true }
 helio = { workspace = true }
+helio-capture = { workspace = true }
 helio-components = { workspace = true }
 helio-core = { workspace = true }
 helio-feature-api = { workspace = true }
@@ -33,11 +34,13 @@ helio-mesh-api = { workspace = true }
 helio-pass-corona = { workspace = true }
 # What the demo plays: the plugin's own example effects.
 particles_component = { workspace = true }
+# The components' texture runtime: what draws a scene asks for it, the
+# component crates do not (a server has them without a renderer).
+helio_component = { workspace = true, features = ["gpu"] }
 helio-pass-forward-lit = { workspace = true }
 helio-pass-gi = { workspace = true }
 helio-pass-sky = { workspace = true, features = ["host-rows"] }
 helio-presets = { workspace = true }
-image = { workspace = true, features = ["png", "jpeg"] }
 log = { workspace = true }
 pollster = "0.4"
 pulsar_scenedb = { workspace = true }
