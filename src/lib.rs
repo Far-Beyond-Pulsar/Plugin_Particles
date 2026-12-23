@@ -38,6 +38,8 @@ pub fn build(p: &mut pulsar_plugins::PluginBuilder) {
 pub use particles_component;
 
 mod examples;
+#[cfg(feature = "gpu")]
+mod rendering;
 pub mod runtime;
 
 #[cfg(feature = "editor")]

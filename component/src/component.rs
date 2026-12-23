@@ -14,11 +14,16 @@
 
 use engine_class_derive::{engine_class, world_component};
 use helio_component::asset_paths::TexturePath;
-use helio_component::texture_assets::{BoundTexture, bind_texture, collect_texture};
+#[cfg(feature = "gpu")]
+use helio_component::texture_assets::bind_texture;
+use helio_component::texture_assets::{BoundTexture, collect_texture};
+#[cfg(feature = "gpu")]
 use pulsar_scenedb::AssetView;
 use pulsar_scenedb::handle_ledger::HandleId;
 
-use crate::effect::{BoundEffect, ParticleEffectPath, effect_asset_id};
+use crate::effect::ParticleEffectPath;
+#[cfg(feature = "gpu")]
+use crate::effect::{BoundEffect, effect_asset_id};
 use crate::emitter::{ColorKey, ParticleEmitter, ParticleEmitterShape, SizeKey};
 
 /// The class name scripts and level files use.
@@ -183,6 +188,7 @@ pub struct ParticleEmitterComponent {
     #[serde(skip)]
     pub image: BoundTexture,
     /// The effect `effect` names, as the world loaded it. Never authored.
+    #[cfg(feature = "gpu")]
     #[serde(skip)]
     pub loaded: BoundEffect,
 }
@@ -236,6 +242,7 @@ impl Default for ParticleEmitterComponent {
             burst_total: 0,
             restarts: 0,
             image: BoundTexture::default(),
+            #[cfg(feature = "gpu")]
             loaded: BoundEffect::default(),
         }
     }
@@ -367,6 +374,7 @@ fn collect_handles(value: *const (), out: &mut Vec<HandleId>) {
     // own `ComponentId`, with a pointer to a live value.
     let emitter = unsafe { &*(value as *const ParticleEmitterComponent) };
     collect_texture(&emitter.texture, out);
+    #[cfg(feature = "gpu")]
     out.push(effect_asset_id(&emitter.effect).handle());
 }
 
@@ -378,6 +386,7 @@ pulsar_scenedb::pulsar_reflection::inventory::submit! {
 }
 
 /// How a component takes in what it names once it is loaded.
+#[cfg(feature = "gpu")]
 pub fn register_bindings() {
     pulsar_scenedb::register_binding::<ParticleEmitterComponent>(
         helio_component::texture_assets::TEXTURE_ASSET_KIND,
