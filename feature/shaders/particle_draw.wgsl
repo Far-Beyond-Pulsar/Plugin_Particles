@@ -188,9 +188,17 @@ fn fragment(in: VOut) -> Fragment {
     let depth = in.depth;
     var alpha = texel.a * ba.y;
     if soft_lit.x > 0.0 {
-        alpha *= smoothstep(0.0, 1.0, clearance(in.clip.xy, depth, soft_lit.x) / soft_lit.x);
-        // And toward the eye, so the view does not cut through it.
+        // Toward the eye, so the view does not cut through it.
         alpha *= smoothstep(0.0, 1.0, (depth - cameras[0].position_near.w) / soft_lit.x);
+    }
+    // The empty part of a picture (a fifth of a round one at least) costs
+    // neither the rest of this nor a blend.
+    if alpha <= 0.0 {
+        discard;
+        return Fragment(vec4<f32>(0.0), 0.0);
+    }
+    if soft_lit.x > 0.0 {
+        alpha *= smoothstep(0.0, 1.0, clearance(in.clip.xy, depth, soft_lit.x) / soft_lit.x);
     }
     var radiance = vec3<f32>(rg, ba.x) * texel.rgb * alpha;
     if soft_lit.y > 0.0 {
