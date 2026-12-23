@@ -385,6 +385,7 @@ pub fn spawn_effect(world: &mut World, position: [f32; 3], emitters: &[ParticleE
         size_scale: 1.0,
         tint: [1.0; 4],
         textures: [helio_pass_corona::NO_TEXTURE; helio_pass_corona::PARTICLE_EFFECT_EMITTERS],
+        up: [0.0, 1.0, 0.0, 0.0],
         row: entity.index(),
         generation: 1,
         ..bytemuck::Zeroable::zeroed()
@@ -532,6 +533,8 @@ pub struct PlacedParticles {
     #[gpu]
     pub textures: [u32; 8],
     #[gpu]
+    pub up: [f32; 4],
+    #[gpu]
     pub axes: [[f32; 4]; 3],
     #[gpu]
     pub row: u32,
@@ -542,4 +545,4 @@ pub struct PlacedParticles {
     #[gpu]
     pub _pad: u32,
 }
-same_layout!(PlacedParticles, helio_pass_corona::ParticleInstanceRow, helio_pass_corona::CORONA_EMITTERS, "corona_emitters"; flags, burst_total, restarts, size_scale, tint, textures, axes, row, generation, hidden, _pad);
+same_layout!(PlacedParticles, helio_pass_corona::ParticleInstanceRow, helio_pass_corona::CORONA_EMITTERS, "corona_emitters"; flags, burst_total, restarts, size_scale, tint, textures, up, axes, row, generation, hidden, _pad);

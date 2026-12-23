@@ -58,7 +58,7 @@ that uses it. Four examples are in the plugin's folder (`plugins/Particles/examp
 |---|---|
 | Spawn | a rate, timed bursts, both; a delay, a run's length, a number of runs; the component's `burst`, `restart` and its Emitting switch |
 | Start from | a point, sphere, box, cone or ring, thrown outward or along a velocity |
-| Move | acceleration, drag, turbulence (divergence-free noise, so smoke swirls without bunching), following its owner or not |
+| Move | acceleration (its Y is up from the ground the emitter is over, on a planet too), drag, turbulence (divergence-free noise, so smoke swirls without bunching), following its owner or not |
 | Collide | with the scene's colliders whose **Affects Particles** is on: bounce, friction, life lost at each hit |
 | Look | size and colour over life, an image (still, or a sheet of frames) or one of 24 built-in sprites, stretching along its motion, spinning |
 | Take light | the scene's lights with their shadows, the sky and the GI probes; `Additive` for what glows |

@@ -3,8 +3,8 @@
 // pass knows a component again whichever packed row it takes. A hidden owner's
 // row stays placed and says so: the pass empties the effect and lets it go on
 // when the owner shows again.
-const INSTANCE_AXES_WORD: u32 = 16u;
-const INSTANCE_ROW_WORD: u32 = 28u;
+const INSTANCE_AXES_WORD: u32 = 20u;
+const INSTANCE_ROW_WORD: u32 = 32u;
 
 fn placement_write(row: u32, output: u32) {
     let owner = owners[row].owner_index;

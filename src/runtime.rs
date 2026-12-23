@@ -2,7 +2,8 @@
 //! runtime contribution, grouped by the engine seam it plugs into.
 
 use engine_backend::scene::{ClassSpec, ComponentsBuilder};
-use particles_component::ParticleEmitterComponent;
+use particles_component::{EmittersStand, ParticleEmitterComponent};
+use pulsar_world_registry::SceneSubsystemRegistration;
 
 /// Everything the plugin registers for a game (and the editor).
 pub(crate) fn build(p: &mut pulsar_plugins::PluginBuilder) {
@@ -10,6 +11,13 @@ pub(crate) fn build(p: &mut pulsar_plugins::PluginBuilder) {
 
     p.components()
         .class::<ParticleEmitterComponent>(ClassSpec::default());
+
+    // On a planet, particles rise and fall by the up there.
+    p.add(SceneSubsystemRegistration {
+        origin: p.origin(),
+        name: EmittersStand::NAME,
+        install: |scene| scene.register_subsystem(EmittersStand::default()),
+    });
 
     #[cfg(feature = "gpu")]
     crate::rendering::build(p);

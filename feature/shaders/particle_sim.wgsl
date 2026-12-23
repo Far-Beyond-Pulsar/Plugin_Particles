@@ -127,6 +127,15 @@ fn instance_turn(i: ParticleInstance, v: vec3<f32>) -> vec3<f32> {
     return i.axis_x.xyz * v.x + i.axis_y.xyz * v.y + i.axis_z.xyz * v.z;
 }
 
+// `v` where +Y is up in the world, where the component's own up is.
+fn instance_stand(i: ParticleInstance, v: vec3<f32>) -> vec3<f32> {
+    let up = i.up.xyz;
+    // The least turn from +Y to it; upside down, half a turn about x.
+    let axis = vec3<f32>(up.z, 0.0, -up.x);
+    if up.y < -0.9999 { return vec3<f32>(v.x, -v.y, -v.z); }
+    return v * up.y + cross(axis, v) + axis * (dot(axis, v) / (1.0 + up.y));
+}
+
 @compute @workgroup_size(64)
 fn cs_reset(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x == 0u {
@@ -382,7 +391,7 @@ fn collider_radius(e: ParticleEmitter, size_scale: f32) -> f32 {
 // Moves `p`, of the component at `packed`, by `dt`.
 fn step_particle(p: Particle, e: ParticleEmitter, dt: f32, instance: ParticleInstance, packed: u32) -> Motion {
     var m = Motion(p.position, p.velocity, false);
-    m.velocity += e.acceleration.xyz * dt;
+    m.velocity += instance_stand(instance, e.acceleration.xyz) * dt;
     if e.turbulence > 0.0 {
         // The air's flow drags the particle along with it, over a second.
         m.velocity += swirl(p.position * (6.2831853 / max(e.turbulence_size, 1e-3)), frame.time * e.turbulence_speed)
@@ -603,6 +612,9 @@ fn cs_spawn(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
     if (e.flags & EMITTER_ORIENTED) != 0u {
         offset = instance_turn(instance, offset);
         velocity = instance_turn(instance, velocity);
+    } else {
+        offset = instance_stand(instance, offset);
+        velocity = instance_stand(instance, velocity);
     }
 
     var p: Particle;

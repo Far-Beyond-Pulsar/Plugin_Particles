@@ -31,6 +31,9 @@ pub struct CoronaEmitterSourceRow {
     /// Each emitter's image in the scene's texture store.
     #[gpu]
     pub textures: [u32; PARTICLE_EFFECT_EMITTERS],
+    /// Away from the ground where it is.
+    #[gpu]
+    pub up: [f32; 4],
 }
 
 impl CoronaEmitterSourceRow {
@@ -55,6 +58,7 @@ impl CoronaEmitterSourceRow {
             ],
             tint: emitter.effect_tint,
             textures,
+            up: [emitter.up[0], emitter.up[1], emitter.up[2], 0.0],
         }
     }
 }
@@ -230,12 +234,14 @@ mod tests {
             },
             [5; PARTICLE_EFFECT_EMITTERS],
         );
-        whole[..16].copy_from_slice(bytemuck::cast_slice(&[source]));
+        whole[..helio_pass_corona::SOURCE_WORDS as usize]
+            .copy_from_slice(bytemuck::cast_slice(&[source]));
         let row: ParticleInstanceRow = bytemuck::cast(whole);
         assert_eq!(row.flags, instance_flags::LIVE | instance_flags::SPAWNING);
         assert_eq!((row.burst_total, row.restarts, row.size_scale), (7, 2, 3.0));
         assert_eq!(row.tint, [0.1, 0.2, 0.3, 0.4]);
         assert_eq!(row.textures, [5; PARTICLE_EFFECT_EMITTERS]);
+        assert_eq!(row.up, [0.0, 1.0, 0.0, 0.0]);
     }
 
     #[test]

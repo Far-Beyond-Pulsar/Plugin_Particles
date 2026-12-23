@@ -187,6 +187,7 @@ fn at(row: u32, position: [f32; 3], burst_total: u32) -> ParticleInstanceRow {
         burst_total,
         size_scale: 1.0,
         tint: [1.0; 4],
+        up: [0.0, 1.0, 0.0, 0.0],
         axes: [axis(0), axis(1), axis(2)],
         row,
         generation: 1,
@@ -327,6 +328,63 @@ fn slab(centre: [f32; 3], half: [f32; 3]) -> PlacedCollider {
         kind: shape::BOX,
         dims: [half[0], half[1], half[2], 0.0],
         ..Zeroable::zeroed()
+    }
+}
+
+/// On a planet's side, and below it, they rise and fall by the up there: the
+/// same flight, turned.
+#[test]
+fn particles_fall_toward_the_ground_they_are_over() {
+    let mut e = still();
+    e.shape = emitter_shapes::BOX;
+    e.velocity = [2.0, 10.0, -1.0, 0.0];
+    e.acceleration = [0.0, -9.8, 0.0, 0.1];
+    let Some(mut player) = Player::new(&[&[e], &[e], &[e], &[e]]) else {
+        return;
+    };
+    let ups = [
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [0.6, 0.0, -0.8],
+    ];
+    let rows = ups.map(|[x, y, z]| [x, y, z, 0.0]);
+    let rows: Vec<_> = (0..4)
+        .map(|row| ParticleInstanceRow {
+            up: rows[row],
+            ..at(row as u32, [0.0; 3], 1)
+        })
+        .collect();
+    for _ in 0..60 {
+        player.step(&rows);
+    }
+    let alive = player.alive();
+    let end = |row: u32| {
+        let p = alive.iter().find(|p| p.owner == row).expect("it flies");
+        // Its birth within the first step is its own chance.
+        (
+            glam::Vec3::from(p.position),
+            p.age,
+            glam::Vec3::from(p.velocity),
+        )
+    };
+    let (_, age, level) = end(0);
+    for (row, up) in ups.into_iter().enumerate() {
+        let up = glam::Vec3::from(up);
+        let (position, own_age, velocity) = end(row as u32);
+        let turn = glam::Quat::from_rotation_arc(glam::Vec3::Y, up);
+        let later = (own_age - age).abs() * 12.0 + 1e-3;
+        let away = velocity.distance(turn * level);
+        // Upside down there is more than one least turn.
+        let away = if up.y < -0.9 {
+            (velocity.dot(up) - level.y).abs()
+        } else {
+            away
+        };
+        assert!(away < later, "{up}: {velocity} against {}", turn * level);
+        // Ten up and half of 9.8 down, less what the air takes.
+        let height = position.dot(up);
+        assert!((4.0..5.5).contains(&height), "{up}: {height} m up");
     }
 }
 
