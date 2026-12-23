@@ -3,7 +3,9 @@
 
 use engine_backend::scene::helio_bridge::SceneRowsRegistration;
 use engine_backend::subsystems::render::{AnimatedContentRegistration, RenderFeatureRegistration};
-use helio_component::asset_component::{AssetCompose, AssetLoaderRegistration, AssetReloadRegistration};
+use helio_component::asset_component::{
+    AssetCompose, AssetLoaderRegistration, AssetReloadRegistration,
+};
 use particles_component::effect;
 use ui_types_common::AssetKind;
 

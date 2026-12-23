@@ -16,14 +16,14 @@ use engine_class_derive::{engine_class, world_component};
 use helio_component::asset_paths::TexturePath;
 #[cfg(feature = "gpu")]
 use helio_component::texture_assets::bind_texture;
-use helio_component::texture_assets::{collect_texture, BoundTexture};
-use pulsar_scenedb::handle_ledger::HandleId;
+use helio_component::texture_assets::{BoundTexture, collect_texture};
 #[cfg(feature = "gpu")]
 use pulsar_scenedb::AssetView;
+use pulsar_scenedb::handle_ledger::HandleId;
 
 use crate::effect::ParticleEffectPath;
 #[cfg(feature = "gpu")]
-use crate::effect::{effect_asset_id, BoundEffect};
+use crate::effect::{BoundEffect, effect_asset_id};
 use crate::emitter::{ColorKey, ParticleEmitter, ParticleEmitterShape, SizeKey};
 
 /// The class name scripts and level files use.

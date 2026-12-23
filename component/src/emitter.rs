@@ -7,8 +7,7 @@ use helio_component::asset_paths::TexturePath;
 use helio_component::components::reflected_list::ReflectedListItem;
 use helio_pass_corona::{
     EMITTER_BURSTS, EMITTER_KEYS, MAX_EMITTER_PARTICLES, ParticleEmitterRow, SHEET_COLUMNS,
-    SHEET_ROWS, SPRITES, emitter_flags,
-    emitter_shapes,
+    SHEET_ROWS, SPRITES, emitter_flags, emitter_shapes,
 };
 use pulsar_reflection::Reflectable;
 use serde::{Deserialize, Serialize};

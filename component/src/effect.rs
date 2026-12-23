@@ -79,4 +79,3 @@ pub fn is_effect_file(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case(PARTICLE_EFFECT_EXTENSION))
 }
-

@@ -3,8 +3,12 @@
 
 use super::*;
 
-use helio_pass_corona::{NO_TEXTURE, PARTICLE_EFFECT_EMITTERS, PENDING_TEXTURE, ParticleEmitterRow, instance_flags};
-use pulsar_scenedb::gpu::{GpuMirrorHandle, SceneGpuStore, clear_derived_row, structural_content_id, write_derived_row};
+use helio_pass_corona::{
+    NO_TEXTURE, PARTICLE_EFFECT_EMITTERS, PENDING_TEXTURE, ParticleEmitterRow, instance_flags,
+};
+use pulsar_scenedb::gpu::{
+    GpuMirrorHandle, SceneGpuStore, clear_derived_row, structural_content_id, write_derived_row,
+};
 use pulsar_scenedb::handle_ledger::{ContentAddressed, HandleId};
 use pulsar_scenedb_derive::SceneStore;
 
