@@ -308,6 +308,43 @@ fn emitters_share_the_pool() {
     assert!(player.alive().len() < 300);
 }
 
+/// An effect plays the same whichever slots of the pool its particles take:
+/// the order slots come back in is the GPU's, and differs from run to run.
+#[test]
+fn an_effect_plays_the_same_in_any_slots() {
+    let mut smoke = still();
+    smoke.rate = 300.0;
+    smoke.lifetime = 0.3;
+    smoke.lifetime_variation = 0.1;
+    smoke.velocity_variation = [1.0; 4];
+    let mut sparks = still();
+    sparks.rate = 700.0;
+    sparks.lifetime = 0.05;
+    let play = |beside: bool| {
+        let mut player = Player::new(&[&[smoke], &[sparks]])?;
+        for _ in 0..40 {
+            let both = [at(0, [0.0; 3], 0), at(1, [9.0, 0.0, 0.0], 0)];
+            player.step(if beside { &both } else { &both[..1] });
+        }
+        let mut played: Vec<[u32; 5]> = player
+            .alive()
+            .iter()
+            .filter(|p| p.owner == 0)
+            .map(|p| {
+                let [x, y, z] = p.position.map(f32::to_bits);
+                [p.seed, p.age.to_bits(), x, y, z]
+            })
+            .collect();
+        played.sort_unstable();
+        Some(played)
+    };
+    let (Some(alone), Some(beside)) = (play(false), play(true)) else {
+        return;
+    };
+    assert!(alone.len() > 50, "{} particles", alone.len());
+    assert!(alone == beside, "another effect's slots changed this one");
+}
+
 /// The texture feedback draws the particles in view that have an image of the
 /// project's, and no other: not those of the built-in sprites, not those whose
 /// image is still loading (they are not drawn at all).

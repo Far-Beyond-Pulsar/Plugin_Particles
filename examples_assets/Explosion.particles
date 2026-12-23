@@ -62,7 +62,7 @@
       ],
       "brightness": 9,
       "additive": 0.7,
-      "softness": 0.4,
+      "softness": 1.2,
       "rotation_variation": 180,
       "spin_variation": 80,
       "sprite": 16,
