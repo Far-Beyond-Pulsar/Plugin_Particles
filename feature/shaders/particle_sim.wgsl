@@ -589,7 +589,10 @@ fn cs_spawn(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
     let taken = job.first + lane;
     let index = free[pool.spawn_free - 1u - taken];
 
-    let seed = helio_pcg(index + helio_pcg(frame.step + helio_pcg(instance.row * EFFECT_EMITTERS + job.emitter)));
+    // Its number among the emitter's births of this step, not the slot it takes:
+    // the slots come back in the order the GPU's threads free them.
+    let seed = helio_pcg(job.before + lane
+        + helio_pcg(frame.step + helio_pcg(instance.row * EFFECT_EMITTERS + job.emitter)));
     // Spread evenly over the step: a fast owner leaves a line, not clumps.
     let share = (f32(job.before + lane) + particle_random(seed, 4u)) / f32(job.of_);
     let link = links[instance.row];

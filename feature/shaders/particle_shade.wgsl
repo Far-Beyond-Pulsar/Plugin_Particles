@@ -7,11 +7,13 @@
 
 struct Seen {
     count: atomic<u32>,
+    // Of them, those with an image of the project's.
+    textured_count: atomic<u32>,
     _pad0: u32,
     _pad1: u32,
-    _pad2: u32,
-    // `shade::Args`: the lighting dispatch, the sort's dispatch, the draw.
-    args: array<u32, 12>,
+    // `shade.rs`: the lighting dispatch, the sort's dispatch, the draw, the
+    // texture feedback's draw.
+    args: array<u32, 16>,
 }
 
 @group(0) @binding(0) var<storage, read> cameras: array<Camera, 2>;
@@ -29,6 +31,9 @@ struct Seen {
 @group(0) @binding(11) var<storage, read_write> seen: Seen;
 // The sort's `(count, blocks)`.
 @group(0) @binding(12) var<storage, read_write> sort_frame: vec2<u32>;
+// The sprites with an image of the project's, in no order: all the texture
+// feedback draws.
+@group(0) @binding(13) var<storage, read_write> textured: array<u32>;
 
 const POOL_LIVE_WORD: u32 = 1u;
 // `helio_core::radix_sort::RADIX_SORT_BLOCK`.
@@ -140,6 +145,9 @@ fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
     s.light_ba = 0u;
     s.light_axis = 0u;
     sprites[slot] = s;
+    if s.texture != NO_TEXTURE {
+        textured[atomicAdd(&seen.textured_count, 1u)] = slot;
+    }
 
     // Farthest first: positive floats order as their bits do.
     let depth = max(dot(p.position - cameras[0].position_near.xyz, normalize(cameras[0].forward_far.xyz)), 0.0);
@@ -150,6 +158,7 @@ fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
 @compute @workgroup_size(1)
 fn cs_shade_begin() {
     atomicStore(&seen.count, 0u);
+    atomicStore(&seen.textured_count, 0u);
 }
 
 @compute @workgroup_size(1)
@@ -157,11 +166,12 @@ fn cs_shade_args() {
     let count = atomicLoad(&seen.count);
     let blocks = max((count + SORT_BLOCK - 1u) / SORT_BLOCK, 1u);
     sort_frame = vec2<u32>(count, blocks);
-    seen.args = array<u32, 12>(
+    seen.args = array<u32, 16>(
         (count + 63u) / 64u, 1u, 1u,
         // Nothing to order in one sprite or none.
         select(0u, blocks, count > 1u), 1u, 1u,
         6u, count, 0u, 0u,
+        6u, atomicLoad(&seen.textured_count), 0u, 0u,
         0u, 0u,
     );
 }
