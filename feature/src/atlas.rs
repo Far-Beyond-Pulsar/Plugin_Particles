@@ -1,8 +1,8 @@
 //! The built-in sprite sheet: soft shapes for emitters with no image of their
 //! own, one kind a row: blobs, rings, stars, sparkles, smoke and flames.
 
-use std::sync::LazyLock;
 pub use crate::sheet::{SHEET_COLUMNS, SHEET_ROWS, SPRITES};
+use std::sync::LazyLock;
 
 /// Texels along a side of one sprite.
 const CELL: u32 = 128;

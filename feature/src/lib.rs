@@ -42,7 +42,6 @@ pub mod feature;
 #[cfg(feature = "gpu")]
 mod feedback;
 mod gpu_types;
-mod sheet;
 #[cfg(feature = "gpu")]
 pub mod scene_rows;
 #[cfg(feature = "gpu")]
@@ -51,6 +50,7 @@ mod settings;
 mod shade;
 #[cfg(test)]
 mod shader_tests;
+mod sheet;
 #[cfg(feature = "gpu")]
 mod sim;
 #[cfg(test)]
@@ -61,9 +61,9 @@ pub use feature::CoronaFeature;
 #[cfg(feature = "gpu")]
 pub use feedback::ParticleFeedbackPass;
 pub use gpu_types::*;
-pub use sheet::{SHEET_COLUMNS, SHEET_ROWS, SPRITES};
 #[cfg(feature = "gpu")]
 pub use settings::{ParticleSettings, PARTICLES};
+pub use sheet::{SHEET_COLUMNS, SHEET_ROWS, SPRITES};
 
 #[cfg(feature = "gpu")]
 use helio_core::graph::{ResourceBuilder, ResourceSize};

@@ -3,10 +3,10 @@
 use super::*;
 
 use helio_component::cooked_texture::TextureUse;
-use helio_component::texture_assets::{LoadedTexture, resident_slot_staged, texture_asset_id};
-use helio_pass_corona::{NO_TEXTURE, PENDING_TEXTURE, ParticleEmitterRow};
-use pulsar_scenedb::{AssetDependency, AssetPayload, AssetView};
+use helio_component::texture_assets::{resident_slot_staged, texture_asset_id, LoadedTexture};
+use helio_pass_corona::{ParticleEmitterRow, NO_TEXTURE, PENDING_TEXTURE};
 use pulsar_scenedb::gpu::GpuMirrorHandle;
+use pulsar_scenedb::{AssetDependency, AssetPayload, AssetView};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -218,11 +218,9 @@ mod tests {
         let many = ParticleEffect {
             emitters: vec![ParticleEmitter::default(); PARTICLE_EFFECT_EMITTERS + 1],
         };
-        assert!(
-            ParticleEffect::from_json(&many.to_json().unwrap())
-                .unwrap_err()
-                .contains("9 emitters")
-        );
+        assert!(ParticleEffect::from_json(&many.to_json().unwrap())
+            .unwrap_err()
+            .contains("9 emitters"));
         for wrong in [
             r#"{"emitters":[{"name":"A","bursts":[{},{},{},{},{}]}]}"#,
             r#"{"emitters":[{"name":"A","size_over_life":[{"life":1}]}]}"#,
