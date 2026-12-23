@@ -77,7 +77,9 @@ impl ParticleEffectEditor {
             properties: Arc::new(ParticleEmitter::default().get_properties()),
             inspector: Inspector::new(
                 "particle-emitter",
-                "Search properties",
+                ui_common::inspector::SearchPlaceholder::Translated(|| {
+                    rust_i18n::t!("Particles.Panel.SearchProperties").into_owned()
+                }),
                 0,
                 |editor: &mut Self| &mut editor.inspector,
                 window,

@@ -31,46 +31,73 @@
 //! outlives the pass's idle spells: showing an emitter again, or editing it,
 //! never plays an old burst a second time.
 
+#[cfg(feature = "gpu")]
 pub mod atlas;
+#[cfg(feature = "gpu")]
 mod bindings;
+#[cfg(feature = "gpu")]
 mod draw;
+#[cfg(feature = "gpu")]
 pub mod feature;
+#[cfg(feature = "gpu")]
 mod feedback;
 mod gpu_types;
+#[cfg(feature = "gpu")]
 pub mod scene_rows;
+#[cfg(feature = "gpu")]
 mod settings;
+#[cfg(feature = "gpu")]
 mod shade;
 #[cfg(test)]
 mod shader_tests;
+mod sheet;
+#[cfg(feature = "gpu")]
 mod sim;
 #[cfg(test)]
 mod sim_tests;
 
+#[cfg(feature = "gpu")]
 pub use feature::CoronaFeature;
+#[cfg(feature = "gpu")]
 pub use feedback::ParticleFeedbackPass;
 pub use gpu_types::*;
+#[cfg(feature = "gpu")]
 pub use settings::{ParticleSettings, PARTICLES};
+pub use sheet::{SHEET_COLUMNS, SHEET_ROWS, SPRITES};
 
+#[cfg(feature = "gpu")]
 use helio_core::graph::{ResourceBuilder, ResourceSize};
+#[cfg(feature = "gpu")]
 use helio_core::{PassContext, PrepareContext, RenderPass, ResourceKey, Result as HelioResult};
+#[cfg(feature = "gpu")]
 use helio_frame_api::lighting::sky;
+#[cfg(feature = "gpu")]
 use helio_frame_api::{color, gbuffer, media};
+#[cfg(feature = "gpu")]
 use pulsar_scenedb::gpu::BufferKey;
 
+#[cfg(feature = "gpu")]
 use bindings::gpu_buffer;
+#[cfg(feature = "gpu")]
 use draw::{DrawInputs, DrawTarget, SpriteDraw};
+#[cfg(feature = "gpu")]
 use feedback::SharedSprites;
+#[cfg(feature = "gpu")]
 use shade::{LightFrame, LightInputs, Shading};
+#[cfg(feature = "gpu")]
 use sim::{SimFrame, SimInputs, Simulation};
 
 /// The particle rows and helpers the pass's programs share.
+#[cfg(feature = "gpu")]
 pub(crate) const PARTICLE_TYPES_SNIPPET: helio_core::shader::ShaderSnippet =
     helio_core::wgsl_snippet!("//!use particle_types", "../shaders/particle_types.wgsl");
 
 /// `color::REACTIVE_MASK`'s format.
+#[cfg(feature = "gpu")]
 pub(crate) const REACTIVE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
 /// The scene's rows the pass reads.
+#[cfg(feature = "gpu")]
 pub(crate) const SCENE_BUFFERS: &[&str] = &[
     CORONA_EMITTERS.name(),
     PARTICLE_COLLIDERS.name(),
@@ -80,6 +107,7 @@ pub(crate) const SCENE_BUFFERS: &[&str] = &[
 ];
 
 /// Where a build of the pass stands with the script bursts already asked for.
+#[cfg(feature = "gpu")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Joining {
     /// No scene asked it yet.
@@ -90,6 +118,7 @@ enum Joining {
 }
 
 /// The particles (see the module).
+#[cfg(feature = "gpu")]
 pub struct CoronaPass {
     settings: ParticleSettings,
     simulation: Simulation,
@@ -119,6 +148,7 @@ pub struct CoronaPass {
 }
 
 /// What a frame graph gives the pass when it is built.
+#[cfg(feature = "gpu")]
 pub(crate) struct CoronaBuild {
     pub format: wgpu::TextureFormat,
     pub color: &'static str,
@@ -129,6 +159,7 @@ pub(crate) struct CoronaBuild {
     pub shared: SharedSprites,
 }
 
+#[cfg(feature = "gpu")]
 impl CoronaPass {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, build: CoronaBuild) -> Self {
         Self {
@@ -317,6 +348,7 @@ impl CoronaPass {
     }
 }
 
+#[cfg(feature = "gpu")]
 impl RenderPass for CoronaPass {
     fn name(&self) -> &'static str {
         "Corona"
@@ -457,6 +489,7 @@ impl RenderPass for CoronaPass {
     }
 }
 
+#[cfg(feature = "gpu")]
 impl CoronaPass {
     /// In a frame that draws no sprites, the mask this pass gives the frame.
     fn clear_mask(&self, ctx: &mut PassContext) {

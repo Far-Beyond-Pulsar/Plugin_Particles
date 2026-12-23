@@ -8,11 +8,21 @@ description = "Particles (`pulsar.particles`): the plugin's root crate, the one 
 autoexamples = false
 
 [features]
+default = ["gpu"]
+# What draws the plugin's components. A dedicated server builds the plugin
+# without it: the components are there, with nothing to show them.
+gpu = [
+    "dep:helio",
+    "dep:helio-pass-corona",
+    "particles_component/gpu",
+    "helio_component/gpu",
+    "engine_backend/render",
+]
 # The plugin as a library of its own, loaded by the editor from plugins/editor:
 # cargo build -p <this package> --release --features dll
 dll = ["editor", "dep:plugin_editor_api", "plugin_editor_api/editor", "plugin_editor_api/shared-dylibs"]
 # The editor's side: the effect picker of the inspector, and the effect editor.
-editor = ["particles_component/editor", "dep:particles_editor", "dep:plugin_manager"]
+editor = ["gpu", "particles_component/editor", "dep:particles_editor", "dep:plugin_manager"]
 
 [dependencies]
 # The plugin library's editor plugin entry point (feature `dll`).
@@ -20,20 +30,20 @@ plugin_editor_api = { workspace = true, optional = true }
 # The plugin gate and the registrations' collection.
 pulsar_plugins = { workspace = true }
 # The plugin's crates.
-particles_component = { workspace = true }
+particles_component = { path = "component", default-features = false }
 # The effect editor and the trait it registers through (`editor`).
 particles_editor = { workspace = true, optional = true }
 plugin_manager = { workspace = true, optional = true }
 # The project's `particles` settings, read into the feature's.
-helio = { workspace = true }
-helio-pass-corona = { workspace = true }
+helio = { workspace = true, optional = true }
+helio-pass-corona = { workspace = true, optional = true }
 pulsar_settings = { workspace = true }
 # The asset loader and reload seams effect files go through.
 helio_component = { workspace = true }
 engine_fs = { workspace = true }
 ui_types_common = { workspace = true }
 # The engine seams the plugin registers into.
-engine_backend = { path = "../../../crates/core/engine_backend", default-features = false, features = ["render"] }
+engine_backend = { path = "../../../crates/core/engine_backend", default-features = false }
 pulsar_world_registry = { workspace = true }
 
 [dev-dependencies]

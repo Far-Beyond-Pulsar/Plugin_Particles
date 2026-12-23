@@ -10,11 +10,20 @@ description = "Particles (pulsar.particles): the particle emitter component, its
 name = "particles_component"
 
 [features]
-# `#[derive(SceneStore)]` checks the deriving crate's own `gpu` feature.
 default = ["gpu"]
-gpu = []
+# The rendering half: the rows, the passes and their settings. A dedicated
+# server builds the components without it.
+gpu = [
+    "dep:wgpu",
+    "dep:helio-feature-api",
+    "dep:helio-scene-join",
+    "helio-pass-corona/gpu",
+    "helio_component/gpu",
+    "pulsar_scenedb/gpu",
+    "pulsar_scene_model/gpu",
+]
 # The effect picker.
-editor = ["dep:gpui-ce", "dep:ui_common"]
+editor = ["gpu", "dep:gpui-ce", "dep:ui_common"]
 
 [dependencies]
 engine_class_derive = { workspace = true }
@@ -33,10 +42,10 @@ tracing = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 bytemuck = { workspace = true, features = ["derive"] }
-wgpu = { workspace = true }
-helio-feature-api = { workspace = true }
-helio-scene-join = { workspace = true }
-helio-pass-corona = { workspace = true }
+wgpu = { workspace = true, optional = true }
+helio-feature-api = { workspace = true, optional = true }
+helio-scene-join = { workspace = true, optional = true }
+helio-pass-corona = { path = "../feature", default-features = false }
 gpui-ce = { workspace = true, optional = true }
 ui_common = { workspace = true, optional = true }
 
