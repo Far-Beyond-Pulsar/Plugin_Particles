@@ -18,3 +18,4 @@ Particles.Panel.Emitters: Emisores
 Particles.Panel.Effect: Efecto de partículas
 Particles.Panel.Empty: Un efecto reproduce sus emisores a la vez. Añade uno para empezar.
 Particles.History.Toggle: Activar o desactivar emisor
+Particles.Panel.SearchProperties: "Buscar propiedades"

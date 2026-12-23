@@ -18,3 +18,4 @@ Particles.Panel.Emitters: エミッター
 Particles.Panel.Effect: パーティクルエフェクト
 Particles.Panel.Empty: エフェクトはエミッターをまとめて再生します。まず1つ追加してください。
 Particles.History.Toggle: エミッターのオン／オフを切り替え
+Particles.Panel.SearchProperties: "プロパティを検索"
