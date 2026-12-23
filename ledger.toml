@@ -22,7 +22,7 @@ status = "verified"
 
 [[schema]]
 type = "CoronaEmitterSourceRow"
-path = "particles_component::CoronaEmitterSourceRow"
+path = "particles_component::rows::CoronaEmitterSourceRow"
 buffers = ["corona_emitter_sources"]
 clears_on_remove = true
 releases_var_len = false
@@ -36,7 +36,7 @@ status = "verified"
 
 [[schema]]
 type = "PlayedEmittersRow"
-path = "particles_component::PlayedEmittersRow"
+path = "particles_component::rows::PlayedEmittersRow"
 buffers = ["particle_effect_emitters"]
 clears_on_remove = false
 releases_var_len = true
@@ -120,9 +120,9 @@ status = "verified"
 
 [[site]]
 pattern = "change-cursor"
-file = "plugins/vendor/particles/component/src/lib.rs"
+file = "plugins/vendor/particles/component/src/rows.rs"
 count = 1
-owner = "plugins/vendor/particles/component/src/lib.rs"
+owner = "plugins/vendor/particles/component/src/rows.rs"
 disposition = "keep: the kind's own, moved with it into its plugin (plugin-migration.md Phases B and C)"
 target_contract = "Phase C; plugin-migration.md"
 test = "none: no test names this row; the owning plugin's suites cover its behaviour"
