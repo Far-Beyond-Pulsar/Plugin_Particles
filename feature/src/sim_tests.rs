@@ -8,7 +8,7 @@ use helio_core::cmd::CommandRecorder;
 use helio_frame_api::collision::{shape, PlacedCollider};
 use wgpu::util::DeviceExt;
 
-use crate::shade::{LightFrame, LightInputs, NoLight, Shading};
+use crate::shade::{LightFrame, LightInputs, NoLight, Shading, Shadows};
 use crate::sim::{SimFrame, SimInputs, Simulated, Simulation};
 use crate::{
     emitter_flags, emitter_shapes, instance_flags, ParticleEmitterRow, ParticleInstanceRow,
@@ -364,13 +364,15 @@ fn the_feedback_draws_what_has_an_image() {
                 LightInputs {
                     lights: &none.lights,
                     zbins: &none.zbins,
-                    shadow_matrices: &none.shadow_matrices,
-                    shadow_atlas: &none.shadow_atlas,
-                    static_shadow_atlas: &none.shadow_atlas,
                     sky_frame: &none.sky_frame,
                     sky_table: &none.sky_table,
                     gi_frame: &none.gi_frame,
                     gi_probes: &none.gi_probes,
+                    shadows: Shadows::Maps {
+                        matrices: &none.shadow_matrices,
+                        atlas: &none.shadow_atlas,
+                        static_atlas: &none.shadow_atlas,
+                    },
                 },
                 LightFrame::zeroed(),
                 &mut |_, _, _| {},

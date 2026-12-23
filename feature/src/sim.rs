@@ -166,7 +166,7 @@ impl Simulation {
         let [reset, adopt, begin, link, near, simulate, plan, args, spawn, settle] = kernels(
             device,
             "Particles",
-            &layout,
+            &[&layout],
             &module,
             [
                 "cs_reset",

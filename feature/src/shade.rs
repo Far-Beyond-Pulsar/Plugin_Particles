@@ -7,6 +7,7 @@ use bytemuck::{Pod, Zeroable};
 use helio_core::cmd::CommandRecorder;
 use helio_core::radix_sort::{RadixSort, RadixSortBinds, RADIX_SORT_BLOCK};
 use helio_frame_api::lighting::sky;
+use helio_mesh_api::{OccluderAlpha, RayOccluders};
 use wgpu::{BufferUsages, ShaderStages};
 
 use crate::bindings::{gpu_buffer, kernels, layout, storage, texture, uniform, Bound, Group};
@@ -43,13 +44,48 @@ pub(crate) type Scope<'a> = dyn FnMut(&mut CommandRecorder<'_>, &'static str, bo
 pub(crate) struct LightInputs<'a> {
     pub lights: &'a wgpu::Buffer,
     pub zbins: &'a wgpu::Buffer,
-    pub shadow_matrices: &'a wgpu::Buffer,
-    pub shadow_atlas: &'a wgpu::TextureView,
-    pub static_shadow_atlas: &'a wgpu::TextureView,
     pub sky_frame: &'a wgpu::Buffer,
     pub sky_table: &'a wgpu::Buffer,
     pub gi_frame: &'a wgpu::Buffer,
     pub gi_probes: &'a wgpu::Buffer,
+    pub shadows: Shadows<'a>,
+}
+
+/// What cuts the lights: the one of the two the [`Shading`] was made for.
+pub(crate) enum Shadows<'a> {
+    /// The frame's shadow maps ([`Shading::new`]).
+    Maps {
+        matrices: &'a wgpu::Buffer,
+        atlas: &'a wgpu::TextureView,
+        static_atlas: &'a wgpu::TextureView,
+    },
+    /// Its meshes ([`Shading::traced`]): [`RayOccluders::bind_group`].
+    Rays(&'a wgpu::BindGroup),
+}
+
+/// The bind group of what the lights' rays meet.
+const OCCLUDERS_GROUP: u32 = 1;
+
+/// `reaches` from the shadow maps, and by rays.
+const MAPS_SNIPPET: helio_core::shader::ShaderSnippet = helio_core::wgsl_snippet!(
+    "//!use particle_light_reach",
+    "../shaders/particle_light_maps.wgsl"
+);
+const RAYS_SNIPPET: helio_core::shader::ShaderSnippet = helio_core::wgsl_snippet!(
+    "//!use particle_light_reach",
+    "../shaders/particle_light_rays.wgsl"
+);
+
+/// The lighting with its shadows traced ([`Shading::traced_light_snippets`]):
+/// the one lighting shader, declaring what the rays meet, on a device whose
+/// material textures are bound as `binding`.
+pub(crate) fn traced_light_source(binding: helio_mats::MaterialBindingConfig) -> String {
+    format!(
+        "enable wgpu_ray_query;\n{}//!use light_rays\n{}\n{}",
+        helio_mats::vg_alpha::module_header(binding),
+        RayOccluders::bindings_wgsl(binding, OccluderAlpha::OwnTable, OCCLUDERS_GROUP),
+        include_str!("../shaders/particle_light.wgsl"),
+    )
 }
 
 /// What stands in for the lights' and the surroundings' inputs a frame does
@@ -134,6 +170,9 @@ pub(crate) struct Shading {
     light_layout: wgpu::BindGroupLayout,
     light: wgpu::ComputePipeline,
     sort: RadixSort,
+    /// What the lights' rays meet, where they are traced ([`Self::traced`]);
+    /// without, the shadow maps cut them.
+    pub occluders: Option<Box<RayOccluders>>,
     shadow_sampler: wgpu::Sampler,
     pub none: NoLight,
     groups: [Group; 2],
@@ -147,14 +186,34 @@ pub(crate) struct Shading {
 }
 
 impl Shading {
-    /// The lighting's snippets.
+    /// The lighting's snippets, its lights cut by the shadow maps.
     pub(crate) fn light_snippets() -> Vec<helio_core::shader::ShaderSnippet> {
-        vec![
-            helio_light_api::LIGHT_LIST_SNIPPET,
-            helio_light_api::LIGHT_ZBINS_SNIPPET,
+        let mut snippets = Self::unshadowed_snippets();
+        snippets.extend([
             helio_light_api::SHADOW_ATLAS_SNIPPET,
             helio_light_api::SHADOW_LOOKUP_SNIPPET,
             helio_light_api::SHADOW_VISIBILITY_SNIPPET,
+            MAPS_SNIPPET,
+        ]);
+        snippets
+    }
+
+    /// The snippets of [`traced_light_source`].
+    pub(crate) fn traced_light_snippets() -> Vec<helio_core::shader::ShaderSnippet> {
+        let mut snippets = Self::unshadowed_snippets();
+        snippets.extend(helio_mesh_api::RAY_OCCLUDER_SNIPPETS);
+        snippets.extend([
+            helio_frame_api::rays::stream::SNIPPET,
+            helio_light_api::LIGHT_RAY_SNIPPET,
+            RAYS_SNIPPET,
+        ]);
+        snippets
+    }
+
+    fn unshadowed_snippets() -> Vec<helio_core::shader::ShaderSnippet> {
+        vec![
+            helio_light_api::LIGHT_LIST_SNIPPET,
+            helio_light_api::LIGHT_ZBINS_SNIPPET,
             sky::SKY_SNIPPET,
             sky::SKY_TABLE_SNIPPET,
             sky::SURFACE_AMBIENT_SNIPPET,
@@ -164,7 +223,25 @@ impl Shading {
         ]
     }
 
+    /// Its lights are cut by the shadow maps the frame publishes.
     pub(crate) fn new(device: &wgpu::Device) -> Self {
+        Self::build(device, None)
+    }
+
+    /// Its lights are cut by rays against the frame's meshes, for a graph that
+    /// draws no shadow maps (`helio_light_api::shadows_traced`). The device has
+    /// ray queries.
+    pub(crate) fn traced(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let occluders = RayOccluders::new(
+            device,
+            queue,
+            ShaderStages::COMPUTE,
+            OccluderAlpha::OwnTable,
+        );
+        Self::build(device, Some(Box::new(occluders)))
+    }
+
+    fn build(device: &wgpu::Device, occluders: Option<Box<RayOccluders>>) -> Self {
         let compute = |ty| (ShaderStages::COMPUTE, ty);
         let (read, write) = (storage(true), storage(false));
         let shade_layout = layout(
@@ -185,7 +262,7 @@ impl Shading {
         let [begin, shade, finish] = kernels(
             device,
             "Particles",
-            &shade_layout,
+            &[&shade_layout],
             &module,
             ["cs_shade_begin", "cs_shade", "cs_shade_args"],
         );
@@ -193,34 +270,46 @@ impl Shading {
             wgpu::TextureSampleType::Depth,
             wgpu::TextureViewDimension::D2Array,
         );
-        let light_layout = layout(
-            device,
-            "Particle Lighting",
-            &[
-                read,
-                uniform(),
-                read,
-                write,
-                read,
-                read,
+        let mut light_types = vec![
+            read,
+            uniform(),
+            read,
+            write,
+            read,
+            read,
+            uniform(),
+            uniform(),
+            uniform(),
+            read,
+        ];
+        if occluders.is_none() {
+            light_types.extend([
                 read,
                 depth_array,
                 depth_array,
                 wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-                uniform(),
-                uniform(),
-                uniform(),
-                read,
-            ]
-            .map(compute),
-        );
-        let module = helio_core::shader::module_with(
-            device,
-            "Particle Lighting",
-            helio_core::include_wgsl!("../shaders/particle_light.wgsl"),
-            &Self::light_snippets(),
-        );
-        let [light] = kernels(device, "Particles", &light_layout, &module, ["cs_light"]);
+            ]);
+        }
+        let light_types: Vec<_> = light_types.into_iter().map(compute).collect();
+        let light_layout = layout(device, "Particle Lighting", &light_types);
+        let label = "Particle Lighting";
+        let module = match &occluders {
+            None => helio_core::shader::module_with(
+                device,
+                label,
+                helio_core::include_wgsl!("../shaders/particle_light.wgsl"),
+                &Self::light_snippets(),
+            ),
+            Some(_) => helio_core::shader::module_with(
+                device,
+                label,
+                &traced_light_source(helio_mats::MaterialBindingConfig::for_device(device)),
+                &Self::traced_light_snippets(),
+            ),
+        };
+        let mut light_layouts = vec![&light_layout];
+        light_layouts.extend(occluders.as_ref().map(|rays| rays.layout()));
+        let [light] = kernels(device, "Particles", &light_layouts, &module, ["cs_light"]);
         let sort = RadixSort::new(device);
         let sort_frame = gpu_buffer(device, "Particles Sort Count", 8, BufferUsages::STORAGE);
         let sprites = Sprites::new(device, &sort, &sort_frame, 1);
@@ -232,6 +321,7 @@ impl Shading {
             light_layout,
             light,
             sort,
+            occluders,
             shadow_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("Particle Shadows"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -329,27 +419,34 @@ impl Shading {
         }
         cmds.copy_buffer_to_buffer(&self.seen, SEEN_ARGS_AT, &self.args, 0, ARGS_BYTES);
         scope(cmds, "Particles: shade", false);
-        let group = self.light_group.of(
-            device,
-            "Particle Lighting",
-            &self.light_layout,
-            &[
-                Bound::from(camera),
-                (&self.light_frame).into(),
-                (&self.seen).into(),
-                (&sprites.sprites).into(),
-                lights.lights.into(),
-                lights.zbins.into(),
-                lights.shadow_matrices.into(),
-                lights.shadow_atlas.into(),
-                lights.static_shadow_atlas.into(),
+        let mut bound = vec![
+            Bound::from(camera),
+            (&self.light_frame).into(),
+            (&self.seen).into(),
+            (&sprites.sprites).into(),
+            lights.lights.into(),
+            lights.zbins.into(),
+            lights.sky_frame.into(),
+            lights.sky_table.into(),
+            lights.gi_frame.into(),
+            lights.gi_probes.into(),
+        ];
+        if let Shadows::Maps {
+            matrices,
+            atlas,
+            static_atlas,
+        } = lights.shadows
+        {
+            bound.extend([
+                matrices.into(),
+                atlas.into(),
+                static_atlas.into(),
                 (&self.shadow_sampler).into(),
-                lights.sky_frame.into(),
-                lights.sky_table.into(),
-                lights.gi_frame.into(),
-                lights.gi_probes.into(),
-            ],
-        );
+            ]);
+        }
+        let group = self
+            .light_group
+            .of(device, "Particle Lighting", &self.light_layout, &bound);
         scope(cmds, "Particles: light", true);
         {
             let mut pass = cmds.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -357,6 +454,9 @@ impl Shading {
                 timestamp_writes: None,
             });
             pass.set_bind_group(0, group, &[]);
+            if let Shadows::Rays(occluders) = lights.shadows {
+                pass.set_bind_group(OCCLUDERS_GROUP, occluders, &[]);
+            }
             pass.set_pipeline(&self.light);
             pass.dispatch_workgroups_indirect(&self.args, LIGHT_ARGS_AT);
         }
