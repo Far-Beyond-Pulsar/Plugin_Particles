@@ -190,9 +190,11 @@ unsafe impl pulsar_scenedb::Pod for ParticleInstanceRow {}
 pub const SOURCE_WORDS: u32 = 16;
 
 /// The placed components' rows, packed into [`MAX_PARTICLE_INSTANCES`].
+#[cfg(feature = "gpu")]
 pub const CORONA_EMITTERS: helio_core::BufferContract<ParticleInstanceRow> =
     helio_core::BufferContract::new("corona_emitters");
 /// The colliders the particles meet, placed in the frame.
+#[cfg(feature = "gpu")]
 pub const PARTICLE_COLLIDERS: helio_core::BufferContract<
     helio_frame_api::collision::PlacedCollider,
 > = helio_core::BufferContract::new("particle_colliders");

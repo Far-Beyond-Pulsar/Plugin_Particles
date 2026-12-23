@@ -5,9 +5,9 @@
 use engine_class_derive::engine_class;
 use helio_component::asset_paths::TexturePath;
 use helio_component::components::reflected_list::ReflectedListItem;
-use helio_pass_corona::atlas::{SHEET_COLUMNS, SHEET_ROWS, SPRITES};
 use helio_pass_corona::{
-    EMITTER_BURSTS, EMITTER_KEYS, MAX_EMITTER_PARTICLES, ParticleEmitterRow, emitter_flags,
+    EMITTER_BURSTS, EMITTER_KEYS, MAX_EMITTER_PARTICLES, ParticleEmitterRow, SHEET_COLUMNS,
+    SHEET_ROWS, SPRITES, emitter_flags,
     emitter_shapes,
 };
 use pulsar_reflection::Reflectable;

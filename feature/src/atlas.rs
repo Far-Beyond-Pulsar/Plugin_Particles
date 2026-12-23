@@ -2,13 +2,8 @@
 //! own, one kind a row: blobs, rings, stars, sparkles, smoke and flames.
 
 use std::sync::LazyLock;
+pub use crate::sheet::{SHEET_COLUMNS, SHEET_ROWS, SPRITES};
 
-/// Sprites across the sheet: the shapes of one kind.
-pub const SHEET_COLUMNS: u32 = 4;
-/// Kinds of sprite, a row each.
-pub const SHEET_ROWS: u32 = 6;
-/// Sprites on the sheet.
-pub const SPRITES: u32 = SHEET_COLUMNS * SHEET_ROWS;
 /// Texels along a side of one sprite.
 const CELL: u32 = 128;
 /// Mip levels: down to 8 texels a sprite, where its empty border still keeps
