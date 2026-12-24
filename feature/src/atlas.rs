@@ -144,6 +144,7 @@ pub fn sheet(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
                 format: wgpu::TextureFormat::R8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             &TEXELS,
