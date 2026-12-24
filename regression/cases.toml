@@ -7,8 +7,8 @@
 #
 # Placeholders: {out} the run's folder, {cache} the case's persistent working
 # folder, {repo} the checkout, {plugin} this plugin's folder. Every case renders
-# at a fixed 1/60 s step counted from the first frame with no pipeline compile in
-# flight (`helio_capture::SurfaceCapture`), the camera still.
+# at a fixed 1/60 s step counted from the first frame that asked for no pipeline
+# and had none in flight (`helio_capture::SurfaceCapture`), the camera still.
 
 [[case]]
 name = "particles_effects"
