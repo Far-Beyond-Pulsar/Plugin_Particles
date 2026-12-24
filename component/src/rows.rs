@@ -208,6 +208,11 @@ pub fn render_features() -> helio_feature_api::FeatureSet {
     helio_feature_api::FeatureSet::new().with(helio_pass_corona::CoronaFeature)
 }
 
+// The join reads rows of these sizes.
+const _: () = assert!(
+    size_of::<CoronaEmitterSourceRow>() as u64 == helio_pass_corona::SOURCE_WORDS as u64 * 4
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
