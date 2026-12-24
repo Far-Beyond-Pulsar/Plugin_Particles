@@ -1,0 +1,114 @@
+# The render regression suite's stored values for this case (`render_regress bless`).
+# tolerance = max(3 x noise, the value's resolution); noise = the largest
+# leave-one-out deviation over the bless runs; `report` values are this machine's only.
+case = "particles_fountain_4"
+build = "Build: src c6cab7be3; plugins/vendor/particles 7fd85ed"
+runs = 3
+
+[[value]]
+name = "particles_ms"
+check = "report"
+reference = 5.162333333333333
+noise = 0.02209999999999912
+tolerance = 1.2905833333333332
+runs = [
+    5.1476,
+    5.1743,
+    5.1651,
+]
+
+[[value]]
+name = "simulate_ms"
+check = "report"
+reference = 1.4981000000000002
+noise = 0.015300000000000535
+tolerance = 0.37452500000000005
+runs = [
+    1.4879,
+    1.5032,
+    1.5032,
+]
+
+[[value]]
+name = "shade_ms"
+check = "report"
+reference = 0.5744666666666667
+noise = 0.00924999999999998
+tolerance = 0.14361666666666667
+runs = [
+    0.5765,
+    0.5683,
+    0.5786,
+]
+
+[[value]]
+name = "light_ms"
+check = "report"
+reference = 0.08843333333333332
+noise = 0.0010000000000000148
+tolerance = 0.02210833333333333
+runs = [
+    0.0881,
+    0.0891,
+    0.0881,
+]
+
+[[value]]
+name = "sort_ms"
+check = "report"
+reference = 1.3441666666666665
+noise = 0.0024999999999997247
+tolerance = 0.3360416666666666
+runs = [
+    1.3425,
+    1.3455,
+    1.3445,
+]
+
+[[value]]
+name = "draw_ms"
+check = "report"
+reference = 1.6117666666666668
+noise = 0.0031000000000001027
+tolerance = 0.4029416666666667
+runs = [
+    1.6097,
+    1.6118,
+    1.6138,
+]
+
+[[value]]
+name = "lit.mad"
+check = "below"
+reference = 0.0000000016242955569867735
+noise = 0.0000000024359259340498177
+tolerance = 0.000980392156862745
+runs = [
+    0.000000001218480368455251,
+    0.0000000024359259340498177,
+    0.000000001218480368455251,
+]
+
+[[value]]
+name = "lit.lum_ratio"
+check = "near"
+reference = 1.0
+noise = 0.0000000004957998456234236
+tolerance = 0.002
+runs = [
+    1.0000000002479,
+    0.9999999995042002,
+    1.0000000002479,
+]
+
+[[value]]
+name = "lit.tile_max"
+check = "below"
+reference = 0.00000001907917774385876
+noise = 0.00000002859936406215032
+tolerance = 0.00392156862745098
+runs = [
+    0.000000014319084584712982,
+    0.00000002859936406215032,
+    0.000000014319084584712982,
+]

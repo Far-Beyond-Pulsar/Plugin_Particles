@@ -1,0 +1,114 @@
+# The render regression suite's stored values for this case (`render_regress bless`).
+# tolerance = max(3 x noise, the value's resolution); noise = the largest
+# leave-one-out deviation over the bless runs; `report` values are this machine's only.
+case = "particles_fountain_1"
+build = "Build: src c6cab7be3; plugins/vendor/particles 7fd85ed"
+runs = 3
+
+[[value]]
+name = "particles_ms"
+check = "report"
+reference = 1.534633333333333
+noise = 0.024049999999999683
+tolerance = 0.38365833333333327
+runs = [
+    1.5421,
+    1.5186,
+    1.5432,
+]
+
+[[value]]
+name = "simulate_ms"
+check = "report"
+reference = 0.36933333333333335
+noise = 0.022550000000000014
+tolerance = 0.09233333333333334
+runs = [
+    0.3799,
+    0.3543,
+    0.3738,
+]
+
+[[value]]
+name = "shade_ms"
+check = "report"
+reference = 0.17133333333333334
+noise = 0.0009999999999999731
+tolerance = 0.042833333333333334
+runs = [
+    0.172,
+    0.171,
+    0.171,
+]
+
+[[value]]
+name = "light_ms"
+check = "report"
+reference = 0.0379
+noise = 0.0
+tolerance = 0.009475
+runs = [
+    0.0379,
+    0.0379,
+    0.0379,
+]
+
+[[value]]
+name = "sort_ms"
+check = "report"
+reference = 0.46799999999999997
+noise = 0.006150000000000044
+tolerance = 0.11699999999999999
+runs = [
+    0.468,
+    0.4639,
+    0.4721,
+]
+
+[[value]]
+name = "draw_ms"
+check = "report"
+reference = 0.4724333333333333
+noise = 0.0010000000000000564
+tolerance = 0.11810833333333333
+runs = [
+    0.4721,
+    0.4721,
+    0.4731,
+]
+
+[[value]]
+name = "lit.mad"
+check = "below"
+reference = 0.00000000030135758865026783
+noise = 0.00000000043289253005275023
+tolerance = 0.000980392156862745
+runs = [
+    0.00000000022627689220287184,
+    0.00000000024490334369518143,
+    0.00000000043289253005275023,
+]
+
+[[value]]
+name = "lit.lum_ratio"
+check = "near"
+reference = 1.0
+noise = 0.0000000005106601808080313
+tolerance = 0.002
+runs = [
+    0.9999999998300749,
+    0.99999999966015,
+    1.0000000005106602,
+]
+
+[[value]]
+name = "lit.tile_max"
+check = "below"
+reference = 0.00000007052181495560541
+noise = 0.00000010570511221885681
+tolerance = 0.00392156862745098
+runs = [
+    0.0000000529301663239797,
+    0.0000000529301663239797,
+    0.00000010570511221885681,
+]
