@@ -37,6 +37,7 @@ impl Feature for CoronaFeature {
                         alias: color::alias(env),
                         media: media::current(env),
                         reactive: env.setting::<color::TemporalResolve>().is_some(),
+                        traced: helio_light_api::shadows_traced(env),
                         settings: env
                             .setting::<crate::ParticleSettings>()
                             .copied()

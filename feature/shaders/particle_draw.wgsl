@@ -21,6 +21,10 @@ enable wgpu_binding_array;
 //!declare scene_texture_table(1, 0)
 //!declare texture_demand(1, 0)
 
+// How many times as far along the view as `clearance` reaches a surface can be
+// and still fade a sprite.
+const CLEARANCE_SLANT: f32 = 4.0;
+
 struct VOut {
     @builtin(position) clip: vec4<f32>,
     // -1 to 1 across the sprite, x right, y up.
@@ -128,6 +132,46 @@ fn through_medium(radiance: vec3<f32>, alpha: f32, p: vec3<f32>, depth: f32) -> 
     return media_seen(radiance, vec4<f32>(0.0, 0.0, 0.0, fog.a)) + max(fog.rgb, vec3<f32>(0.0)) * alpha;
 }
 
+// The scene's reciprocal view depth at a pixel: over a flat surface it changes
+// evenly across the screen.
+fn scene_inverse_depth(pixel: vec2<i32>) -> f32 {
+    return 1.0 / helio_view_depth(cameras[0].proj, textureLoad(scene_depth, pixel, 0));
+}
+
+// The change to the nearer in depth of two neighbours: across an edge the other
+// is another surface.
+fn slope(before: f32, here: f32, after: f32) -> f32 {
+    let a = here - before;
+    let b = after - here;
+    return select(b, a, abs(a) < abs(b));
+}
+
+// How far a point `depth` metres into the view at `pixel` is from the surface
+// the scene shows there, up to about `reach`. Measured to the surface's plane,
+// not along the view: a sprite standing on ground seen at a low angle would
+// otherwise go from hidden to whole within a few pixels, in a hard line.
+fn clearance(pixel: vec2<f32>, depth: f32, reach: f32) -> f32 {
+    let size = vec2<f32>(textureDimensions(scene_depth));
+    // Its neighbours are in the frame too.
+    let at = vec2<i32>(clamp(pixel, vec2<f32>(1.0), size - 2.0));
+    let here = scene_inverse_depth(at);
+    let along = 1.0 / here - depth;
+    if along <= 0.0 || along >= reach * CLEARANCE_SLANT { return along; }
+    // The ray through the pixel is (ray, 1) times its depth; a plane is where
+    // dot(plane, (ray, 1)) is the reciprocal depth.
+    let proj = cameras[0].proj;
+    let scale = vec2<f32>(proj[0].x, proj[1].y);
+    let ray = (helio_uv_to_ndc(pixel / size) + vec2<f32>(proj[2].x, proj[2].y)) / scale;
+    let slopes = vec2<f32>(
+        slope(scene_inverse_depth(at - vec2<i32>(1, 0)), here, scene_inverse_depth(at + vec2<i32>(1, 0))),
+        slope(scene_inverse_depth(at - vec2<i32>(0, 1)), here, scene_inverse_depth(at + vec2<i32>(0, 1))),
+    ) * vec2<f32>(0.5, -0.5) * size * scale;
+    let plane = vec3<f32>(slopes, here - dot(slopes, ray));
+    let across = (1.0 - depth * here) / length(plane);
+    // The plane ends somewhere: what is well in front of it is clear of it.
+    return max(across, along / CLEARANCE_SLANT);
+}
+
 struct Fragment {
     // Premultiplied light, and how much of the scene behind it hides.
     color: vec4<f32>,
@@ -144,10 +188,17 @@ fn fragment(in: VOut) -> Fragment {
     let depth = in.depth;
     var alpha = texel.a * ba.y;
     if soft_lit.x > 0.0 {
-        let behind = helio_view_depth(cameras[0].proj, textureLoad(scene_depth, vec2<i32>(in.clip.xy), 0));
-        alpha *= smoothstep(0.0, 1.0, (behind - depth) / soft_lit.x);
-        // And toward the eye, so the view does not cut through it.
+        // Toward the eye, so the view does not cut through it.
         alpha *= smoothstep(0.0, 1.0, (depth - cameras[0].position_near.w) / soft_lit.x);
+    }
+    // The empty part of a picture (a fifth of a round one at least) costs
+    // neither the rest of this nor a blend.
+    if alpha <= 0.0 {
+        discard;
+        return Fragment(vec4<f32>(0.0), 0.0);
+    }
+    if soft_lit.x > 0.0 {
+        alpha *= smoothstep(0.0, 1.0, clearance(in.clip.xy, depth, soft_lit.x) / soft_lit.x);
     }
     var radiance = vec3<f32>(rg, ba.x) * texel.rgb * alpha;
     if soft_lit.y > 0.0 {

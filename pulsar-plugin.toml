@@ -9,9 +9,11 @@ enabled_by_default = true
 provides = [
   { id = "pulsar.particles.rows", kind = "buffer", members = ["corona_emitters", "particle_colliders"] },
 ]
-# Optional: with none, particles draw unlit and with the built-in sprites.
+# Optional: with none, particles draw unlit and with the built-in sprites. The
+# meshes' ray rows are what shadows them where the frame is ray traced.
 requires = [
   { id = "pulsar.materials.api", optional = true },
+  { id = "pulsar.meshes.api", optional = true },
   { id = "pulsar.lights.rows", optional = true },
   { id = "pulsar.lights.api", optional = true },
   { id = "pulsar.gi.api", optional = true },

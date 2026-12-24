@@ -57,7 +57,7 @@
       ],
       "brightness": 8,
       "additive": 1,
-      "softness": 0.2
+      "softness": 0.5
     }
   ]
 }

@@ -83,7 +83,7 @@ use draw::{DrawInputs, DrawTarget, SpriteDraw};
 #[cfg(feature = "gpu")]
 use feedback::SharedSprites;
 #[cfg(feature = "gpu")]
-use shade::{LightFrame, LightInputs, Shading};
+use shade::{LightFrame, LightInputs, Shading, Shadows};
 #[cfg(feature = "gpu")]
 use sim::{SimFrame, SimInputs, Simulation};
 
@@ -155,6 +155,9 @@ pub(crate) struct CoronaBuild {
     pub alias: Option<&'static str>,
     pub media: Option<media::MediaResources>,
     pub reactive: bool,
+    /// Whether the graph draws no shadow maps and has rays instead
+    /// (`helio_light_api::shadows_traced`).
+    pub traced: bool,
     pub settings: ParticleSettings,
     pub shared: SharedSprites,
 }
@@ -165,7 +168,11 @@ impl CoronaPass {
         Self {
             settings: build.settings,
             simulation: Simulation::new(device),
-            shading: Shading::new(device),
+            shading: if build.traced {
+                Shading::traced(device, queue)
+            } else {
+                Shading::new(device)
+            },
             draw: SpriteDraw::new(
                 device,
                 queue,
@@ -203,6 +210,7 @@ impl CoronaPass {
     /// Records the step, the sprites and their draw.
     fn record(&mut self, ctx: &mut PassContext, rows: &SimInputs<'_>) {
         let (device, queue, registry) = (ctx.device, ctx.queue, ctx.registry);
+        let camera = ctx.camera;
         let step = SimFrame {
             dt: self.dt,
             origin_shift: self.pending_shift.as_vec3().to_array(),
@@ -210,7 +218,9 @@ impl CoronaPass {
             ..bytemuck::Zeroable::zeroed()
         };
         let mut cmds = ctx.graphics_cmds();
+        ctx.begin_gpu_scope(&mut cmds, "Particles: simulate");
         self.simulation.step(device, queue, &mut cmds, rows, step);
+        ctx.end_gpu_scope(&mut cmds, "Particles: simulate");
         self.pending_shift = glam::DVec3::ZERO;
 
         let none = &self.shading.none;
@@ -269,25 +279,42 @@ impl CoronaPass {
             atlas(helio_light_api::STATIC_SHADOW_ATLAS),
         );
         let (gi_frame, gi_probes) = (gi_frame.clone(), gi_probes.clone());
+        let occluders = self
+            .shading
+            .occluders
+            .as_ref()
+            .map(|rays| rays.bind_group(ctx));
         self.shading.record(
             device,
             queue,
             &mut cmds,
-            ctx.camera,
+            camera,
             rows,
             self.simulation.result(),
             LightInputs {
                 lights: &lights,
                 zbins: &zbins,
-                shadow_matrices: &shadow_matrices,
-                shadow_atlas: &shadow_atlas,
-                static_shadow_atlas: &static_shadow_atlas,
                 sky_frame: &sky_frame,
                 sky_table: &sky_table,
                 gi_frame: &gi_frame,
                 gi_probes: &gi_probes,
+                shadows: match &occluders {
+                    Some(meshes) => Shadows::Rays(meshes),
+                    None => Shadows::Maps {
+                        matrices: &shadow_matrices,
+                        atlas: &shadow_atlas,
+                        static_atlas: &static_shadow_atlas,
+                    },
+                },
             },
             light_frame,
+            &mut |cmds, name, begins| {
+                if begins {
+                    ctx.begin_gpu_scope(cmds, name);
+                } else {
+                    ctx.end_gpu_scope(cmds, name);
+                }
+            },
         );
 
         let sprites = self.shading.sprites();
@@ -316,6 +343,7 @@ impl CoronaPass {
             attachment(target, wgpu::LoadOp::Load),
             mask.and_then(|mask| attachment(mask, mask_load)),
         ];
+        ctx.begin_gpu_scope(&mut cmds, "Particles: draw");
         let mut pass = cmds.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Particles"),
             color_attachments: &attachments[..1 + usize::from(mask.is_some())],
@@ -330,7 +358,7 @@ impl CoronaPass {
             &mut pass,
             &sprites,
             &DrawInputs {
-                camera: ctx.camera,
+                camera,
                 depth: ctx.depth,
                 medium: self.media.and_then(|m| {
                     Some((
@@ -344,6 +372,7 @@ impl CoronaPass {
             },
         );
         drop(pass);
+        ctx.end_gpu_scope(&mut cmds, "Particles: draw");
         self.shared.publish(Some(sprites));
     }
 }
@@ -355,7 +384,11 @@ impl RenderPass for CoronaPass {
     }
 
     fn scene_buffers(&self) -> &'static [&'static str] {
-        SCENE_BUFFERS
+        if self.shading.occluders.is_none() {
+            return SCENE_BUFFERS;
+        }
+        let pools = helio_mesh_api::RayOccluders::SCENE_BUFFERS;
+        helio_frame_api::static_names(&[SCENE_BUFFERS, &pools].concat())
     }
 
     /// A member while a component is placed. A pass built while its scene was
@@ -386,13 +419,14 @@ impl RenderPass for CoronaPass {
     }
 
     fn reads(&self) -> &'static [&'static str] {
-        let mut reads = vec![
-            self.color,
-            gbuffer::DEPTH,
-            helio_light_api::SHADOW_ATLAS,
-            helio_light_api::STATIC_SHADOW_ATLAS,
-            helio_light_api::SHADOW_MATRICES,
-        ];
+        let mut reads = vec![self.color, gbuffer::DEPTH];
+        if self.shading.occluders.is_none() {
+            reads.extend([
+                helio_light_api::SHADOW_ATLAS,
+                helio_light_api::STATIC_SHADOW_ATLAS,
+                helio_light_api::SHADOW_MATRICES,
+            ]);
+        }
         reads.extend(self.alias);
         reads.extend(self.media.map(|m| m.grid));
         reads.extend((self.reactive && !self.mask_first).then_some(color::REACTIVE_MASK));
@@ -406,6 +440,9 @@ impl RenderPass for CoronaPass {
     }
 
     fn declare_resources(&self, builder: &mut ResourceBuilder) {
+        if self.shading.occluders.is_some() {
+            helio_mesh_api::RayOccluders::declare(builder);
+        }
         builder.read(self.color);
         if let Some(alias) = self.alias {
             builder.read(alias);
@@ -428,7 +465,9 @@ impl RenderPass for CoronaPass {
         _ctx: &PrepareContext,
         demands: &mut helio_core::FrameDemands,
     ) {
-        demands.demand(helio_light_api::SUN_SHADOW_MAPS);
+        if self.shading.occluders.is_none() {
+            demands.demand(helio_light_api::SUN_SHADOW_MAPS);
+        }
     }
 
     fn prepare(&mut self, ctx: &PrepareContext) -> HelioResult<()> {
