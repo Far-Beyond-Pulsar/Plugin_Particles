@@ -6,7 +6,7 @@ use helio_core::cmd::RenderCmds;
 use wgpu::ShaderStages;
 
 use crate::bindings::{gpu_buffer, layout, storage, texture, uniform, Bound, Group};
-use crate::shade::{DrawnSprites, DRAW_ARGS_AT};
+use crate::shade::{DrawnSprites, DRAW_ARGS_AT, FEEDBACK_ARGS_AT};
 
 /// Bytes of `helio_frame_api::media`'s parameters this reads.
 const MEDIUM_BYTES: u64 = 32;
@@ -292,6 +292,11 @@ impl SpriteDraw {
             });
             self.textures = Some((textures.version, group));
         }
+        // The feedback notes images: only the sprites that have one.
+        let (list, args_at) = match self.target {
+            DrawTarget::Feedback(_) => (&sprites.textured, FEEDBACK_ARGS_AT),
+            DrawTarget::Scene { .. } => (&sprites.order, DRAW_ARGS_AT),
+        };
         let group = self.group.of(
             device,
             "Particle Sprites",
@@ -299,7 +304,7 @@ impl SpriteDraw {
             &[
                 Bound::from(inputs.camera),
                 (&sprites.sprites).into(),
-                (&sprites.order).into(),
+                list.into(),
                 (&self.sheet).into(),
                 (&self.sheet_sampler).into(),
                 inputs.depth.into(),
@@ -311,6 +316,6 @@ impl SpriteDraw {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, group, &[]);
         pass.set_bind_group(1, &self.textures.as_ref().expect("made above").1, &[]);
-        pass.draw_indirect(&sprites.args, DRAW_ARGS_AT);
+        pass.draw_indirect(&sprites.args, args_at);
     }
 }

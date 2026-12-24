@@ -139,17 +139,18 @@ pub(crate) fn gpu_buffer(
     })
 }
 
-/// Compute pipelines of one module and layout.
+/// Compute pipelines of one module, over the groups `layouts`.
 pub(crate) fn kernels<const N: usize>(
     device: &wgpu::Device,
     label: &str,
-    layout: &wgpu::BindGroupLayout,
+    layouts: &[&wgpu::BindGroupLayout],
     module: &wgpu::ShaderModule,
     entries: [&str; N],
 ) -> [wgpu::ComputePipeline; N] {
+    let layouts: Vec<_> = layouts.iter().map(|layout| Some(*layout)).collect();
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(label),
-        bind_group_layouts: &[Some(layout)],
+        bind_group_layouts: &layouts,
         immediate_size: 0,
     });
     entries.map(|entry| {

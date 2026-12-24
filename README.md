@@ -41,7 +41,8 @@ integration tests (`tests/`) link the root, as a game does.
   `Pulsar.toml` (`[plugins]`); disabled, the kind is absent and the frame
   draws without it.
 - **Reads other kinds through**: `helio-light-api` (the lights and their
-  shadow maps), `helio-gi-api` (the probes), `helio-mats` (images, texture
+  shadow maps), `helio-mesh-api` (the meshes' rays, which shadow the particles where the
+  frame is ray traced and draws no shadow maps), `helio-gi-api` (the probes), `helio-mats` (images, texture
   feedback), and the frame's contracts: colliders (`helio_frame_api::collision`),
   sky, media. Each is optional: without lights, particles are drawn unlit.
 - **Its standalone hosts also compose**: `helio-pass-gi` (gi); `helio-light-api, helio-light-host` (lights); `helio-mats` (materials); `helio-mesh-api, helio-mesh-host, helio-pass-forward-lit` (meshes); `helio-pass-sky` (sky) (demos
