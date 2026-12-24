@@ -43,7 +43,7 @@ pulsar_scenedb = { workspace = true }
 bytemuck = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
-naga = { version = "30", features = ["wgsl-in"] }
+naga = { version = "31", features = ["wgsl-in"] }
 # The simulation run on an adapter (`sim_tests.rs`; lavapipe works).
 helio = { workspace = true }
 glam = { workspace = true }
