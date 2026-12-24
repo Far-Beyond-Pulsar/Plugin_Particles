@@ -62,16 +62,30 @@ fn the_shading_and_lighting_validate() {
 }
 
 #[test]
+fn the_traced_lighting_validates_on_every_texture_table() {
+    for table in tables() {
+        validate(
+            "particle_light, traced",
+            &crate::shade::traced_light_source(table),
+            &crate::shade::Shading::traced_light_snippets(),
+            &["cs_light"],
+        );
+    }
+}
+
+/// The ways a device binds the project's textures.
+fn tables() -> [helio_mats::MaterialBindingConfig; 2] {
+    use helio_mats::MaterialBindingMode::{BindingArray, Expanded};
+    [BindingArray, Expanded].map(|mode| helio_mats::MaterialBindingConfig {
+        mode,
+        max_textures: 11,
+    })
+}
+
+#[test]
 fn the_drawing_validates_on_every_texture_table() {
-    use helio_mats::{MaterialBindingConfig, MaterialBindingMode, ProgramRole};
-    for mode in [
-        MaterialBindingMode::BindingArray,
-        MaterialBindingMode::Expanded,
-    ] {
-        let table = MaterialBindingConfig {
-            mode,
-            max_textures: 11,
-        };
+    use helio_mats::ProgramRole;
+    for table in tables() {
         for (role, entry) in [
             (ProgramRole::Shading, "fs_reactive"),
             (ProgramRole::Feedback, "fs_feedback"),

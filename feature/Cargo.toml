@@ -13,6 +13,7 @@ gpu = [
     "dep:helio-mats",
     "dep:helio-light-api",
     "dep:helio-gi-api",
+    "dep:helio-mesh-api",
     "dep:helio-scene-join",
     "dep:helio-frame-api",
     "dep:helio-feature-api",
@@ -27,6 +28,8 @@ gpu = [
 helio-mats = { workspace = true, optional = true }
 helio-light-api = { workspace = true, optional = true }
 helio-gi-api = { workspace = true, optional = true }
+# What the lights' rays meet where the frame draws no shadow maps.
+helio-mesh-api = { workspace = true, optional = true }
 helio-scene-join = { workspace = true, optional = true }
 helio-frame-api = { workspace = true, optional = true }
 helio-feature-api = { workspace = true, optional = true }

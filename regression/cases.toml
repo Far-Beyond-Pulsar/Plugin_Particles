@@ -1,0 +1,225 @@
+# The particles plugin's render regression cases: Pulsar-Native's
+# `tools/render_regress` (`just render-regress`; Pulsar
+# `.agents/RENDER_REGRESSION.md`) runs each as its own GPU run of `corona_demo`
+# and measures its frames. `refs/<case>/` holds the stored values (`expect.toml`:
+# reference, noise floor, tolerance) and the reduced reference images;
+# `render_regress bless <case>` refreshes them.
+#
+# Placeholders: {out} the run's folder, {cache} the case's persistent working
+# folder, {repo} the checkout, {plugin} this plugin's folder. Every case renders
+# at a fixed 1/60 s step counted from the first frame with no pipeline compile in
+# flight (`helio_capture::SurfaceCapture`), the camera still.
+
+[[case]]
+name = "particles_effects"
+guards = """
+The four example effects side by side (fire, smoke, sparks, the explosion 0.2 s after
+it starts), 16 frames from frame 372. Catches a change of the simulation, the sprites,
+the light on particles, the order they are drawn in and an effect that stops or starts
+again, and (reported) what an ordinary scene's particles cost."""
+exe = "corona_demo"
+package = "particles-examples"
+timeout_s = 600
+env = { CORONA_SCENE = "effects", HELIO_WINDOW_WIDTH = "1920", HELIO_WINDOW_HEIGHT = "1080", HELIO_CAPTURE = "{out}/f.png", HELIO_CAPTURE_FRAME = "372", HELIO_CAPTURE_FRAMES = "16", HELIO_CAPTURE_TIMINGS = "1" }
+
+[[case.metric]]
+type = "image"
+id = "lit"
+frames = "f_*.png"
+
+[[case.metric]]
+type = "log"
+id = "particles_ms"
+prefix = "[timings] Corona "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "simulate_ms"
+prefix = "[timings] Particles: simulate "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "shade_ms"
+prefix = "[timings] Particles: shade "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "light_ms"
+prefix = "[timings] Particles: light "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "sort_ms"
+prefix = "[timings] Particles: sort "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "draw_ms"
+prefix = "[timings] Particles: draw "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "gpu_graphics_ms"
+prefix = "[timings] __graph_graphics "
+report_only = true
+
+[[case]]
+name = "particles_fountain_1"
+guards = """
+One fountain of a quarter of a million small particles, filled by frame 360: (reported)
+what many small particles cost to simulate, light, sort and draw. Its picture catches a
+pool that loses particles."""
+exe = "corona_demo"
+package = "particles-examples"
+timeout_s = 600
+env = { CORONA_SCENE = "fountains:1", HELIO_WINDOW_WIDTH = "1920", HELIO_WINDOW_HEIGHT = "1080", HELIO_CAPTURE = "{out}/f.png", HELIO_CAPTURE_FRAME = "360", HELIO_CAPTURE_FRAMES = "16", HELIO_CAPTURE_TIMINGS = "1" }
+
+[[case.metric]]
+type = "image"
+id = "lit"
+frames = "f_*.png"
+
+[[case.metric]]
+type = "log"
+id = "particles_ms"
+prefix = "[timings] Corona "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "simulate_ms"
+prefix = "[timings] Particles: simulate "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "shade_ms"
+prefix = "[timings] Particles: shade "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "light_ms"
+prefix = "[timings] Particles: light "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "sort_ms"
+prefix = "[timings] Particles: sort "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "draw_ms"
+prefix = "[timings] Particles: draw "
+report_only = true
+
+[[case]]
+name = "particles_fountain_4"
+guards = """
+Four of those fountains, about a million particles in one pool: (reported) how the cost
+grows with the count. Its picture catches emitters that take each other's particles."""
+exe = "corona_demo"
+package = "particles-examples"
+timeout_s = 600
+env = { CORONA_SCENE = "fountains:4", HELIO_WINDOW_WIDTH = "1920", HELIO_WINDOW_HEIGHT = "1080", HELIO_CAPTURE = "{out}/f.png", HELIO_CAPTURE_FRAME = "360", HELIO_CAPTURE_FRAMES = "16", HELIO_CAPTURE_TIMINGS = "1" }
+
+[[case.metric]]
+type = "image"
+id = "lit"
+frames = "f_*.png"
+
+[[case.metric]]
+type = "log"
+id = "particles_ms"
+prefix = "[timings] Corona "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "simulate_ms"
+prefix = "[timings] Particles: simulate "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "shade_ms"
+prefix = "[timings] Particles: shade "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "light_ms"
+prefix = "[timings] Particles: light "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "sort_ms"
+prefix = "[timings] Particles: sort "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "draw_ms"
+prefix = "[timings] Particles: draw "
+report_only = true
+
+[[case]]
+name = "particles_inside_smoke"
+guards = """
+The camera among nine columns of the example smoke, their large particles over the whole frame: (reported)
+the cost of covering the screen many times over. Its picture catches the soft fade at
+the camera and against surfaces."""
+exe = "corona_demo"
+package = "particles-examples"
+timeout_s = 600
+env = { CORONA_SCENE = "inside_smoke", HELIO_WINDOW_WIDTH = "1920", HELIO_WINDOW_HEIGHT = "1080", HELIO_CAPTURE = "{out}/f.png", HELIO_CAPTURE_FRAME = "480", HELIO_CAPTURE_FRAMES = "16", HELIO_CAPTURE_TIMINGS = "1" }
+
+[[case.metric]]
+type = "image"
+id = "lit"
+frames = "f_*.png"
+
+[[case.metric]]
+type = "log"
+id = "particles_ms"
+prefix = "[timings] Corona "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "simulate_ms"
+prefix = "[timings] Particles: simulate "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "shade_ms"
+prefix = "[timings] Particles: shade "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "light_ms"
+prefix = "[timings] Particles: light "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "sort_ms"
+prefix = "[timings] Particles: sort "
+report_only = true
+
+[[case.metric]]
+type = "log"
+id = "draw_ms"
+prefix = "[timings] Particles: draw "
+report_only = true
