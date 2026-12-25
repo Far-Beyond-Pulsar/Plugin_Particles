@@ -167,7 +167,10 @@ impl ApplicationHandler for App {
             return;
         }
 
-        let attributes = Window::default_attributes().with_title("Helio: particle effects");
+        // A capture runs beside someone's work: its window leaves the focus alone.
+        let attributes = Window::default_attributes()
+            .with_title("Helio: particle effects")
+            .with_active(std::env::var_os("HELIO_CAPTURE").is_none());
         let attributes = match (pixels("HELIO_WINDOW_WIDTH"), pixels("HELIO_WINDOW_HEIGHT")) {
             (Some(w), Some(h)) => attributes.with_inner_size(winit::dpi::PhysicalSize::new(w, h)),
             _ => attributes.with_inner_size(winit::dpi::LogicalSize::new(1600u32, 900u32)),
