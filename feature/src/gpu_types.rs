@@ -201,8 +201,12 @@ pub const PARTICLE_COLLIDERS: helio_core::BufferContract<
 > = helio_core::BufferContract::new("particle_colliders");
 /// The effects' emitters: SceneDB's interned pool, and each component's range
 /// of it by its row.
-pub const PARTICLE_EMITTERS_BUFFER: &str = "particle_effect_emitters";
-pub const PARTICLE_EMITTERS_HANDLES: &str = "particle_effect_emitters::handles";
+#[cfg(feature = "gpu")]
+pub const PARTICLE_EMITTERS_BUFFER: helio_core::PoolContract<ParticleEmitterRow> =
+    helio_core::PoolContract::new("particle_effect_emitters");
+#[cfg(feature = "gpu")]
+pub const PARTICLE_EMITTERS_HANDLES: helio_core::BufferContract<[u32; 2]> =
+    helio_core::BufferContract::new("particle_effect_emitters::handles");
 
 #[cfg(test)]
 mod tests {

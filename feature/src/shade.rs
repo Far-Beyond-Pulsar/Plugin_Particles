@@ -91,10 +91,7 @@ pub(crate) fn traced_light_source(binding: helio_mats::MaterialBindingConfig) ->
 /// What stands in for the lights' and the surroundings' inputs a frame does
 /// not have.
 pub(crate) struct NoLight {
-    pub lights: wgpu::Buffer,
     pub zbins: wgpu::Buffer,
-    pub shadow_matrices: wgpu::Buffer,
-    pub shadow_atlas: wgpu::TextureView,
     pub sky_frame: wgpu::Buffer,
     pub sky_table: wgpu::Buffer,
     pub gi_frame: wgpu::Buffer,
@@ -105,33 +102,7 @@ impl NoLight {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let zeros = |label, bytes, usage| gpu_buffer(device, label, bytes, usage);
         Self {
-            lights: zeros(
-                "Particles No Lights",
-                std::mem::size_of::<helio_light_api::GpuLight>() as u64,
-                BufferUsages::STORAGE,
-            ),
             zbins: helio_light_api::zbin_stand_in(device),
-            shadow_matrices: zeros("Particles No Shadows", 256, BufferUsages::STORAGE),
-            shadow_atlas: device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some("Particles No Shadow Atlas"),
-                    size: wgpu::Extent3d {
-                        width: 1,
-                        height: 1,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Depth32Float,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                })
-                .create_view(&wgpu::TextureViewDescriptor {
-                    dimension: Some(wgpu::TextureViewDimension::D2Array),
-                    ..Default::default()
-                }),
             sky_frame: zeros(
                 "Particles No Sky",
                 sky::SKY_FRAME_BYTES,

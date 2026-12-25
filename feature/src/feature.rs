@@ -2,10 +2,10 @@
 //! feedback pass.
 
 use helio_feature_api::{pass_node, Feature, FeatureRegistrar};
-use helio_frame_api::{color, host_input, media, FrameNode, Phase, Slot};
+use helio_frame_api::{color, FrameNode, Phase, Slot};
 
-use crate::feedback::SharedSprites;
-use crate::{CoronaBuild, CoronaPass, ParticleFeedbackPass};
+use crate::feedback::FeedbackPorts;
+use crate::{CoronaBuild, CoronaPass, CoronaPorts, ParticleFeedbackPass};
 
 /// The scene's particles ([`crate`]).
 pub struct CoronaFeature;
@@ -21,8 +21,6 @@ impl Feature for CoronaFeature {
         registrar.consumes(crate::CORONA_EMITTERS);
         registrar.consumes(crate::PARTICLE_COLLIDERS);
         registrar.consumes(helio_light_api::SCENE_LIGHTS);
-        // The host supplies the rows every frame.
-        registrar.node(host_input(crate::CORONA_EMITTERS.name()));
         registrar.node(
             pass_node(
                 "corona",
@@ -33,22 +31,19 @@ impl Feature for CoronaFeature {
                     let env = &mut *build.env;
                     let setup = CoronaBuild {
                         format: env.scene_format(),
-                        color: color::current(env),
-                        alias: color::alias(env),
-                        media: media::current(env),
                         reactive: env.setting::<color::TemporalResolve>().is_some(),
                         traced: helio_light_api::shadows_traced(env),
                         settings: env
                             .setting::<crate::ParticleSettings>()
                             .copied()
                             .unwrap_or_default(),
-                        shared: env.shared(SharedSprites::default).clone(),
                     };
                     let pass = CoronaPass::new(env.device, env.queue, setup);
                     build.graph.add_pass(Box::new(pass));
                     Ok(())
                 },
             )
+            .with_ports::<CoronaPorts>()
             .with_marker_after()
             // Over the transparent meshes' composite and the water's surface.
             .drawer(Phase::Transparent, 60),
@@ -68,12 +63,14 @@ impl Feature for CoronaFeature {
                     if !layout.enabled {
                         return Ok(());
                     }
-                    let shared = env.shared(SharedSprites::default).clone();
-                    let pass = ParticleFeedbackPass::new(env.device, env.queue, layout, shared);
+                    let pass = ParticleFeedbackPass::new(env.device, env.queue, layout);
                     build.graph.add_pass(Box::new(pass));
                     Ok(())
                 },
             )
+            .with_ports::<FeedbackPorts>()
+            // It draws what the particles drew, which only the main view does.
+            .main_only()
             .in_slot(Slot::Feedback, 60),
         );
     }

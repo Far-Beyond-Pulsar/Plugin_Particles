@@ -359,6 +359,40 @@ fn the_feedback_draws_what_has_an_image() {
     let mut shading = Shading::new(&player.device);
     shading.set_capacity(&player.device, POOL);
     let none = NoLight::new(&player.device);
+    // What the graph binds in place of absent lights and shadow maps.
+    let lights = crate::bindings::gpu_buffer(
+        &player.device,
+        "No Lights",
+        std::mem::size_of::<helio_light_api::GpuLight>() as u64,
+        wgpu::BufferUsages::STORAGE,
+    );
+    let shadow_matrices = crate::bindings::gpu_buffer(
+        &player.device,
+        "No Shadows",
+        256,
+        wgpu::BufferUsages::STORAGE,
+    );
+    let shadow_atlas = player
+        .device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("No Shadow Atlas"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+        .create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
     let view = glam::Mat4::look_at_rh(glam::Vec3::Z * 10.0, glam::Vec3::ZERO, glam::Vec3::Y);
     let proj = helio_core::depth::perspective(1.0, 1.0, 0.1);
     let camera = helio_core::GpuCameraUniforms {
@@ -400,16 +434,16 @@ fn the_feedback_draws_what_has_an_image() {
                 rows,
                 particles,
                 LightInputs {
-                    lights: &none.lights,
+                    lights: &lights,
                     zbins: &none.zbins,
                     sky_frame: &none.sky_frame,
                     sky_table: &none.sky_table,
                     gi_frame: &none.gi_frame,
                     gi_probes: &none.gi_probes,
                     shadows: Shadows::Maps {
-                        matrices: &none.shadow_matrices,
-                        atlas: &none.shadow_atlas,
-                        static_atlas: &none.shadow_atlas,
+                        matrices: &shadow_matrices,
+                        atlas: &shadow_atlas,
+                        static_atlas: &shadow_atlas,
                     },
                 },
                 LightFrame::zeroed(),
