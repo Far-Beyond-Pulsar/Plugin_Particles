@@ -19,3 +19,17 @@ Particles.Panel.Effect: Efecto de partículas
 Particles.Panel.Empty: Un efecto reproduce sus emisores a la vez. Añade uno para empezar.
 Particles.History.Toggle: Activar o desactivar emisor
 Particles.Panel.SearchProperties: "Buscar propiedades"
+
+
+
+# Property categories (keyed by the English text)
+"Appearance": "Apariencia"
+"Collision": "Colisión"
+"Effect": "Efecto"
+"Image": "Imagen"
+"Motion": "Movimiento"
+"Particles": "Partículas"
+"Shape": "Forma"
+"Spawning": "Generación"
+"Particle Effect": "Efecto de partículas"
+"Particle Effect Editor": "Editor de efectos de partículas"

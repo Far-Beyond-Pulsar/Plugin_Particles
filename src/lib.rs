@@ -29,6 +29,9 @@ pulsar_plugins::installed!("pulsar-plugin.toml", build);
 
 /// Everything the plugin registers.
 pub fn build(p: &mut pulsar_plugins::PluginBuilder) {
+    // The property categories, translated where shown.
+    #[cfg(feature = "editor")]
+    particles_editor::register_translations(p);
     runtime::build(p);
     examples::build(p);
     #[cfg(feature = "editor")]

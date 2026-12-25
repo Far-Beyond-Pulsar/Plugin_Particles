@@ -19,3 +19,17 @@ Particles.Panel.Effect: Effet de particules
 Particles.Panel.Empty: Un effet joue ses émetteurs ensemble. Ajoutez-en un pour commencer.
 Particles.History.Toggle: Activer ou désactiver l'émetteur
 Particles.Panel.SearchProperties: "Rechercher des propriétés"
+
+
+
+# Property categories (keyed by the English text)
+"Appearance": "Apparence"
+"Collision": "Collision"
+"Effect": "Effet"
+"Image": "Image"
+"Motion": "Mouvement"
+"Particles": "Particules"
+"Shape": "Forme"
+"Spawning": "Apparition"
+"Particle Effect": "Effet de particules"
+"Particle Effect Editor": "Éditeur d’effets de particules"

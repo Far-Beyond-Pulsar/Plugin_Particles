@@ -19,3 +19,17 @@ Particles.Panel.Effect: パーティクルエフェクト
 Particles.Panel.Empty: エフェクトはエミッターをまとめて再生します。まず1つ追加してください。
 Particles.History.Toggle: エミッターのオン／オフを切り替え
 Particles.Panel.SearchProperties: "プロパティを検索"
+
+
+
+# Property categories (keyed by the English text)
+"Appearance": "外観"
+"Collision": "コリジョン"
+"Effect": "エフェクト"
+"Image": "画像"
+"Motion": "モーション"
+"Particles": "パーティクル"
+"Shape": "形状"
+"Spawning": "生成"
+"Particle Effect": "パーティクルエフェクト"
+"Particle Effect Editor": "パーティクルエフェクトエディター"
