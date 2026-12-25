@@ -109,7 +109,7 @@ status = "verified"
 [[pass]]
 crate = "helio-pass-corona"
 in_default_graph = false
-reads = ["corona_emitters", "particle_effect_emitters", "particle_effect_emitters::handles", "scene_lights"]
+reads = ["corona_emitters", "particle_colliders", "particle_effect_emitters", "particle_effect_emitters::handles", "scene_lights"]
 owner = "helio-presets (mapping); helio-pass-corona (algorithm)"
 disposition = "runs in the editor graph: authored ParticleEmitterComponents reach it through the particles row join (corona_emitters, #1059). Every emitter spawns from one pool through a free list; dispatches and the draw are indirect (no CPU readback); all particles are sorted back to front together, lit and drawn in one call"
 target_contract = "Phase 6; 03-gpu-reflection-and-rendering.md"
@@ -137,3 +137,13 @@ disposition = "keep: the component's effect file and its own image"
 target_contract = "Phase C; plugin-migration.md"
 test = "plugins/vendor/particles/tests/scene_rows.rs (an_effect_file_plays_all_its_emitters)"
 status = "verified"
+
+[[buffer]]
+key = "particle_colliders"
+producers = []
+consumers = ["helio-pass-corona"]
+owner = "plugins/vendor/particles/feature"
+disposition = "keep: the colliders particles hit, in the collision sources' row layout (.agents/COLLISION_SOURCES.md)"
+target_contract = ".agents/COLLISION_SOURCES.md"
+test = "none: no named test covers this row yet"
+status = "unverified"
