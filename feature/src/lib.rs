@@ -66,22 +66,27 @@ pub use settings::{ParticleSettings, PARTICLES};
 pub use sheet::{SHEET_COLUMNS, SHEET_ROWS, SPRITES};
 
 #[cfg(feature = "gpu")]
-use helio_core::graph::{ResourceBuilder, ResourceSize};
+use helio_core::graph::ports::{
+    Access, Buffer, Io, Opt, Port, PortDecl, Ports, Texture, Value,
+};
 #[cfg(feature = "gpu")]
-use helio_core::{PassContext, PrepareContext, RenderPass, ResourceKey, Result as HelioResult};
+use helio_core::render_environment::ENVIRONMENT;
+#[cfg(feature = "gpu")]
+use helio_core::{
+    PassContext, PassIo, PortReads, PrepareContext, RenderEnvironment, RenderPass,
+    Result as HelioResult,
+};
 #[cfg(feature = "gpu")]
 use helio_frame_api::lighting::sky;
 #[cfg(feature = "gpu")]
 use helio_frame_api::{color, gbuffer, media};
 #[cfg(feature = "gpu")]
-use pulsar_scenedb::gpu::BufferKey;
+use helio_mesh_api::{OccluderScene, RayOccluderPorts};
 
-#[cfg(feature = "gpu")]
-use bindings::gpu_buffer;
 #[cfg(feature = "gpu")]
 use draw::{DrawInputs, DrawTarget, SpriteDraw};
 #[cfg(feature = "gpu")]
-use feedback::SharedSprites;
+use feedback::{SharedSprites, PARTICLE_SPRITES};
 #[cfg(feature = "gpu")]
 use shade::{LightFrame, LightInputs, Shading, Shadows};
 #[cfg(feature = "gpu")]
@@ -96,15 +101,102 @@ pub(crate) const PARTICLE_TYPES_SNIPPET: helio_core::shader::ShaderSnippet =
 #[cfg(feature = "gpu")]
 pub(crate) const REACTIVE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
-/// The scene's rows the pass reads.
+/// The shadow maps the lights are cut by, where none are traced.
 #[cfg(feature = "gpu")]
-pub(crate) const SCENE_BUFFERS: &[&str] = &[
-    CORONA_EMITTERS.name(),
-    PARTICLE_COLLIDERS.name(),
-    PARTICLE_EMITTERS_BUFFER,
-    PARTICLE_EMITTERS_HANDLES,
-    helio_light_api::LIGHT_LIST,
-];
+#[derive(Clone, Copy)]
+struct MapPorts {
+    matrices: Port<Buffer>,
+    atlas: Port<Texture>,
+    static_atlas: Port<Texture>,
+    sun_maps: Port<Value<()>>,
+}
+
+/// What [`CoronaPass`] reads and draws over.
+#[cfg(feature = "gpu")]
+#[derive(Clone, Copy)]
+pub(crate) struct CoronaPorts {
+    instances: Port<Buffer>,
+    effects: Port<Buffer>,
+    emitters: Port<Buffer>,
+    colliders: Port<Buffer>,
+    lights: Port<Buffer>,
+    zbins: Opt<Buffer>,
+    sky_frame: Opt<Buffer>,
+    sky_table: Opt<Buffer>,
+    gi_frame: Opt<Buffer>,
+    gi_probes: Opt<Buffer>,
+    environment: Opt<Value<RenderEnvironment>>,
+    material_table: Opt<Value<helio_mats::MaterialTable>>,
+    medium: Opt<Value<media::MediaGrid>>,
+    depth: Port<Texture>,
+    color: Port<Texture>,
+    /// Declared where the frame resolves temporally.
+    mask: Option<Port<Texture>>,
+    /// Declared where the lights' shadows are read from maps.
+    maps: Option<MapPorts>,
+    /// Declared where they are traced.
+    rays: Option<RayOccluderPorts>,
+    sprites: Port<Value<SharedSprites>>,
+}
+
+#[cfg(feature = "gpu")]
+impl CoronaPorts {
+    /// The ports of a pass that raises the reactive mask (`reactive`), reads
+    /// shadow `maps` or traces `rays`. The node's pins are all of them.
+    fn declare_for(io: &mut Io, reactive: bool, maps: bool, rays: bool) -> Self {
+        let instances = io.scene(CORONA_EMITTERS);
+        let effects = io.scene(PARTICLE_EMITTERS_HANDLES);
+        let emitters = io.scene(PARTICLE_EMITTERS_BUFFER);
+        let colliders = io.scene(PARTICLE_COLLIDERS);
+        let lights = io.scene(helio_light_api::SCENE_LIGHTS);
+        let maps = maps.then(|| MapPorts {
+            matrices: io.optional("shadow_matrices", helio_light_api::SHADOW_MATRICES),
+            atlas: io.optional("shadow_atlas", helio_light_api::SHADOW_ATLAS),
+            static_atlas: io.optional("static_shadow_atlas", helio_light_api::STATIC_SHADOW_ATLAS),
+            sun_maps: io.optional("sun_shadow_maps", helio_light_api::SUN_SHADOW_MAPS),
+        });
+        let occluder_scene = rays.then(|| OccluderScene::declare(io));
+        let rays = occluder_scene.map(|scene| RayOccluderPorts::declare(io, scene));
+        let material_table = match occluder_scene {
+            Some(scene) => scene.material_table,
+            None => io.maybe("material_table", helio_mats::MATERIAL_TABLE),
+        };
+        Self {
+            instances,
+            effects,
+            emitters,
+            colliders,
+            lights,
+            zbins: io.maybe("light_zbin_data", helio_light_api::LIGHT_ZBIN_DATA),
+            sky_frame: io.maybe("sky_frame", sky::SKY_FRAME),
+            sky_table: io.maybe("sky_table", sky::SKY_TABLE),
+            gi_frame: io.maybe("gi_frame", helio_gi_api::GI_FRAME),
+            gi_probes: io.maybe("gi_probes", helio_gi_api::GI_PROBES),
+            environment: io.host_maybe("render_environment", ENVIRONMENT),
+            material_table,
+            medium: io.maybe("media_grid", media::GRID),
+            depth: io.read("depth", gbuffer::DEPTH),
+            color: io.draw("color", color::SCENE_COLOR),
+            mask: reactive.then(|| {
+                io.contribute(
+                    "reactive_mask",
+                    color::REACTIVE_MASK,
+                    Access::ColorAttachment,
+                )
+            }),
+            maps,
+            rays,
+            sprites: io.offer("sprites", PARTICLE_SPRITES),
+        }
+    }
+}
+
+#[cfg(feature = "gpu")]
+impl Ports for CoronaPorts {
+    fn declare(io: &mut Io) -> Self {
+        Self::declare_for(io, true, true, true)
+    }
+}
 
 /// Where a build of the pass stands with the script bursts already asked for.
 #[cfg(feature = "gpu")]
@@ -120,22 +212,15 @@ enum Joining {
 /// The particles (see the module).
 #[cfg(feature = "gpu")]
 pub struct CoronaPass {
+    decls: Vec<PortDecl>,
+    io: CoronaPorts,
     settings: ParticleSettings,
     simulation: Simulation,
     shading: Shading,
     draw: SpriteDraw,
-    /// The scene colour the sprites are drawn over, and what it aliases.
-    color: &'static str,
-    alias: Option<&'static str>,
-    media: Option<media::MediaResources>,
-    /// The frame resolves temporally: sprites raise the reactive mask.
-    reactive: bool,
-    /// This frame's first writer of the mask: allocates and clears it.
-    mask_first: bool,
     /// What the texture feedback pass draws.
     shared: SharedSprites,
     textures: helio_mats::MaterialStandIn,
-    no_colliders: wgpu::Buffer,
     joining: Joining,
     /// Seconds of the frame, and in all.
     dt: f32,
@@ -151,21 +236,22 @@ pub struct CoronaPass {
 #[cfg(feature = "gpu")]
 pub(crate) struct CoronaBuild {
     pub format: wgpu::TextureFormat,
-    pub color: &'static str,
-    pub alias: Option<&'static str>,
-    pub media: Option<media::MediaResources>,
     pub reactive: bool,
     /// Whether the graph draws no shadow maps and has rays instead
     /// (`helio_light_api::shadows_traced`).
     pub traced: bool,
     pub settings: ParticleSettings,
-    pub shared: SharedSprites,
 }
 
 #[cfg(feature = "gpu")]
 impl CoronaPass {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, build: CoronaBuild) -> Self {
+        let mut io = Io::default();
+        let ports =
+            CoronaPorts::declare_for(&mut io, build.reactive, !build.traced, build.traced);
         Self {
+            decls: io.into_ports(),
+            io: ports,
             settings: build.settings,
             simulation: Simulation::new(device),
             shading: if build.traced {
@@ -181,19 +267,8 @@ impl CoronaPass {
                     reactive: build.reactive,
                 },
             ),
-            color: build.color,
-            alias: build.alias,
-            media: build.media,
-            reactive: build.reactive,
-            mask_first: true,
-            shared: build.shared,
+            shared: SharedSprites::default(),
             textures: helio_mats::MaterialStandIn::new(device, queue),
-            no_colliders: gpu_buffer(
-                device,
-                "Particles No Colliders",
-                u64::from(helio_frame_api::collision::PLACED_WORDS) * 4,
-                wgpu::BufferUsages::STORAGE,
-            ),
             joining: Joining::Unasked,
             dt: 0.0,
             time: 0.0,
@@ -209,7 +284,7 @@ impl CoronaPass {
 
     /// Records the step, the sprites and their draw.
     fn record(&mut self, ctx: &mut PassContext, rows: &SimInputs<'_>) {
-        let (device, queue, registry) = (ctx.device, ctx.queue, ctx.registry);
+        let (device, queue) = (ctx.device, ctx.queue);
         let camera = ctx.camera;
         let step = SimFrame {
             dt: self.dt,
@@ -224,66 +299,56 @@ impl CoronaPass {
         self.pending_shift = glam::DVec3::ZERO;
 
         let none = &self.shading.none;
-        let lights = ctx
-            .scene_buffers
-            .get(helio_light_api::SCENE_LIGHTS.key())
-            .map(|handle| &handle.buffer);
-        let zbins = registry.get::<helio_light_api::LightZBinGrid<'_>>(ResourceKey::new(
-            helio_light_api::LIGHT_ZBINS,
-        ));
-        let atlas = |name| {
-            registry
-                .get::<&wgpu::TextureView>(ResourceKey::new(name))
-                .cloned()
-                .unwrap_or_else(|| none.shadow_atlas.clone())
-        };
-        let buffer = |name, absent: &wgpu::Buffer| {
-            registry
-                .get::<&wgpu::Buffer>(ResourceKey::new(name))
-                .unwrap_or(absent)
-                .clone()
-        };
-        let probes = registry
-            .buffer_binding(helio_gi_api::GI_FRAME)
-            .zip(registry.buffer_binding(helio_gi_api::GI_PROBES));
-        let (gi_frame, gi_probes) = probes.unwrap_or((&none.gi_frame, &none.gi_probes));
-        let ambient = registry
-            .get::<helio_core::RenderEnvironment<'_>>(
-                helio_core::resource_keys::render_environment(),
-            )
-            .map_or([0.0; 3], |e| {
-                e.ambient_color.map(|c| c * e.ambient_intensity)
-            });
+        let light_count = ctx.rows(self.io.lights).map_or(0, |handle| {
+            (handle.buffer.size() / std::mem::size_of::<helio_light_api::GpuLight>() as u64) as u32
+        });
+        let lights = ctx.buffer(self.io.lights);
+        let zbins = ctx
+            .try_buffer(self.io.zbins)
+            .unwrap_or_else(|| none.zbins.clone());
+        let probes = ctx
+            .try_buffer(self.io.gi_frame)
+            .zip(ctx.try_buffer(self.io.gi_probes));
+        let has_probes = probes.is_some();
+        let (gi_frame, gi_probes) =
+            probes.unwrap_or_else(|| (none.gi_frame.clone(), none.gi_probes.clone()));
+        let ambient = ctx.try_value(self.io.environment).map_or([0.0; 3], |e| {
+            e.ambient_color.map(|c| c * e.ambient_intensity)
+        });
         let light_frame = LightFrame {
             ambient: [ambient[0], ambient[1], ambient[2], 0.0],
             size: [ctx.width as f32, ctx.height as f32],
-            lights: lights.map_or(0, |buffer| {
-                (buffer.size() / std::mem::size_of::<helio_light_api::GpuLight>() as u64) as u32
-            }),
-            has_probes: u32::from(probes.is_some()),
+            lights: light_count,
+            has_probes: u32::from(has_probes),
         };
-        let (lights, zbins) = (
-            lights.unwrap_or(&none.lights).clone(),
-            zbins.map_or(&none.zbins, |z| z.data).clone(),
-        );
-        let shadow_matrices = registry
-            .get::<helio_light_api::ShadowMatricesFrameData<'_>>(helio_light_api::shadow_matrices())
-            .map_or(&none.shadow_matrices, |s| s.shadow_matrices)
-            .clone();
-        let (sky_frame, sky_table) = (
-            buffer(sky::SKY_FRAME, &none.sky_frame),
-            buffer(sky::SKY_TABLE, &none.sky_table),
-        );
-        let (shadow_atlas, static_shadow_atlas) = (
-            atlas(helio_light_api::SHADOW_ATLAS),
-            atlas(helio_light_api::STATIC_SHADOW_ATLAS),
-        );
-        let (gi_frame, gi_probes) = (gi_frame.clone(), gi_probes.clone());
+        let sky_frame = ctx
+            .try_buffer(self.io.sky_frame)
+            .unwrap_or_else(|| none.sky_frame.clone());
+        let sky_table = ctx
+            .try_buffer(self.io.sky_table)
+            .unwrap_or_else(|| none.sky_table.clone());
+        let maps = self.io.maps.map(|maps| {
+            (
+                ctx.buffer(maps.matrices),
+                ctx.view(maps.atlas),
+                ctx.view(maps.static_atlas),
+            )
+        });
         let occluders = self
             .shading
             .occluders
             .as_ref()
-            .map(|rays| rays.bind_group(ctx));
+            .zip(self.io.rays.as_ref())
+            .map(|(rays, ports)| rays.bind_group(ctx, ports));
+        let shadows = match (&occluders, &maps) {
+            (Some(meshes), _) => Shadows::Rays(meshes),
+            (None, Some((matrices, atlas, static_atlas))) => Shadows::Maps {
+                matrices,
+                atlas,
+                static_atlas,
+            },
+            (None, None) => unreachable!("a pass declares maps or rays"),
+        };
         self.shading.record(
             device,
             queue,
@@ -298,14 +363,7 @@ impl CoronaPass {
                 sky_table: &sky_table,
                 gi_frame: &gi_frame,
                 gi_probes: &gi_probes,
-                shadows: match &occluders {
-                    Some(meshes) => Shadows::Rays(meshes),
-                    None => Shadows::Maps {
-                        matrices: &shadow_matrices,
-                        atlas: &shadow_atlas,
-                        static_atlas: &static_shadow_atlas,
-                    },
-                },
+                shadows,
             },
             light_frame,
             &mut |cmds, name, begins| {
@@ -318,11 +376,21 @@ impl CoronaPass {
         );
 
         let sprites = self.shading.sprites();
-        let view = |name| registry.get::<&wgpu::TextureView>(ResourceKey::new(name));
-        let target = view(self.color).unwrap_or(ctx.target);
-        let mask = self
-            .reactive
-            .then(|| view(color::REACTIVE_MASK).expect("the graph gives the mask it declares"));
+        let target = ctx.view(self.io.color);
+        let depth = ctx.view(self.io.depth);
+        let mask = self.io.mask.map(|mask| {
+            (
+                ctx.view(mask),
+                ctx.load_op(mask, wgpu::Color::TRANSPARENT),
+            )
+        });
+        let medium = ctx.try_value(self.io.medium);
+        let table = ctx.try_value(self.io.material_table);
+        let views = table.as_ref().map(|table| table.view_refs());
+        let textures = match (&table, &views) {
+            (Some(table), Some(views)) => table.bindings(views),
+            _ => self.textures.textures(),
+        };
         let attachment = |view, load| {
             Some(wgpu::RenderPassColorAttachment {
                 view,
@@ -334,21 +402,16 @@ impl CoronaPass {
                 },
             })
         };
-        let mask_load = if self.mask_first {
-            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-        } else {
-            wgpu::LoadOp::Load
-        };
         let attachments = [
-            attachment(target, wgpu::LoadOp::Load),
-            mask.and_then(|mask| attachment(mask, mask_load)),
+            attachment(&target, wgpu::LoadOp::Load),
+            mask.as_ref().and_then(|(view, load)| attachment(view, *load)),
         ];
         ctx.begin_gpu_scope(&mut cmds, "Particles: draw");
         let mut pass = cmds.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Particles"),
             color_attachments: &attachments[..1 + usize::from(mask.is_some())],
             // Read-only: the sprites are softened against it too.
-            depth_stencil_attachment: Some(helio_mats::feedback::depth_attachment(ctx.depth)),
+            depth_stencil_attachment: Some(helio_mats::feedback::depth_attachment(&depth)),
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
@@ -359,21 +422,43 @@ impl CoronaPass {
             &sprites,
             &DrawInputs {
                 camera,
-                depth: ctx.depth,
-                medium: self.media.and_then(|m| {
-                    Some((
-                        view(m.grid)?,
-                        registry.get::<&wgpu::Buffer>(ResourceKey::new(m.parameters))?,
-                    ))
-                }),
-                textures: registry
-                    .get::<helio_mats::MaterialTextureBindings<'_>>(helio_mats::material_textures())
-                    .unwrap_or_else(|| self.textures.textures()),
+                depth: &depth,
+                medium: medium.as_ref().map(|m| (&m.grid, &m.parameters)),
+                textures,
             },
         );
         drop(pass);
         ctx.end_gpu_scope(&mut cmds, "Particles: draw");
         self.shared.publish(Some(sprites));
+    }
+
+    /// In a frame that draws no sprites, the mask this pass gives the frame.
+    fn clear_mask(&self, ctx: &mut PassContext) {
+        let Some(mask) = self.io.mask else {
+            return;
+        };
+        let load = ctx.load_op(mask, wgpu::Color::TRANSPARENT);
+        if !matches!(load, wgpu::LoadOp::Clear(_)) {
+            return;
+        }
+        let view = ctx.view(mask);
+        ctx.graphics_cmds()
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Particles Mask"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
     }
 }
 
@@ -383,12 +468,12 @@ impl RenderPass for CoronaPass {
         "Corona"
     }
 
-    fn scene_buffers(&self) -> &'static [&'static str] {
-        if self.shading.occluders.is_none() {
-            return SCENE_BUFFERS;
-        }
-        let pools = helio_mesh_api::RayOccluders::SCENE_BUFFERS;
-        helio_frame_api::static_names(&[SCENE_BUFFERS, &pools].concat())
+    fn ports(&self) -> &[PortDecl] {
+        &self.decls
+    }
+
+    fn offer(&self, ports: &mut PassIo<'_>) {
+        ports.publish(self.io.sprites, self.shared.clone());
     }
 
     /// A member while a component is placed. A pass built while its scene was
@@ -414,59 +499,13 @@ impl RenderPass for CoronaPass {
         self.shared.publish(None);
     }
 
-    fn on_schedule(&mut self, written_before: &dyn Fn(&str) -> bool) {
-        self.mask_first = !written_before(color::REACTIVE_MASK);
-    }
-
-    fn reads(&self) -> &'static [&'static str] {
-        let mut reads = vec![self.color, gbuffer::DEPTH];
-        if self.shading.occluders.is_none() {
-            reads.extend([
-                helio_light_api::SHADOW_ATLAS,
-                helio_light_api::STATIC_SHADOW_ATLAS,
-                helio_light_api::SHADOW_MATRICES,
-            ]);
-        }
-        reads.extend(self.alias);
-        reads.extend(self.media.map(|m| m.grid));
-        reads.extend((self.reactive && !self.mask_first).then_some(color::REACTIVE_MASK));
-        helio_frame_api::static_names(&reads)
-    }
-
-    fn writes(&self) -> &'static [&'static str] {
-        let mut writes = vec![self.color];
-        writes.extend(self.reactive.then_some(color::REACTIVE_MASK));
-        helio_frame_api::static_names(&writes)
-    }
-
-    fn declare_resources(&self, builder: &mut ResourceBuilder) {
-        if self.shading.occluders.is_some() {
-            helio_mesh_api::RayOccluders::declare(builder);
-        }
-        builder.read(self.color);
-        if let Some(alias) = self.alias {
-            builder.read(alias);
-        }
-        builder.read(helio_mats::MATERIAL_TEXTURES);
-        if !self.reactive {
-        } else if self.mask_first {
-            builder.write_color_raw(
-                color::REACTIVE_MASK,
-                REACTIVE_FORMAT,
-                ResourceSize::MatchSurface,
-            );
-        } else {
-            builder.read(color::REACTIVE_MASK);
-        }
-    }
-
     fn declare_frame_demands(
         &mut self,
         _ctx: &PrepareContext,
-        demands: &mut helio_core::FrameDemands,
+        demands: &mut helio_core::Demands<'_>,
     ) {
-        if self.shading.occluders.is_none() {
-            demands.demand(helio_light_api::SUN_SHADOW_MAPS);
+        if let Some(maps) = self.io.maps {
+            demands.demand(maps.sun_maps);
         }
     }
 
@@ -481,32 +520,20 @@ impl RenderPass for CoronaPass {
         Ok(())
     }
 
-    fn render_pass_descriptor<'a>(
-        &'a self,
-        _target: &'a wgpu::TextureView,
-        _depth: &'a wgpu::TextureView,
-        _resources: &'a helio_core::ResourceRegistry<'a>,
-    ) -> Option<wgpu::RenderPassDescriptor<'a>> {
-        // The step reads the frame's shadow maps, so all of it is recorded on
-        // the graphics stream, its render pass between its compute passes.
-        None
-    }
+    // No `render_pass_descriptor`: the step reads the frame's shadow maps, so
+    // all of it is recorded on the graphics stream, its render pass between
+    // its compute passes.
 
     fn execute(&mut self, ctx: &mut PassContext) -> HelioResult<()> {
-        let rows = |key| {
-            ctx.scene_buffers
-                .get(key)
-                .map(|handle| handle.buffer.clone())
-        };
         let (Some(instances), Some(effects), Some(emitters)) = (
-            rows(CORONA_EMITTERS.key()),
-            rows(BufferKey::of(PARTICLE_EMITTERS_HANDLES)),
-            rows(BufferKey::of(PARTICLE_EMITTERS_BUFFER)),
+            ctx.rows(self.io.instances).map(|h| h.buffer),
+            ctx.rows(self.io.effects).map(|h| h.buffer),
+            ctx.rows(self.io.emitters).map(|h| h.buffer),
         ) else {
             self.clear_mask(ctx);
             return Ok(());
         };
-        let colliders = rows(PARTICLE_COLLIDERS.key()).unwrap_or_else(|| self.no_colliders.clone());
+        let colliders = ctx.buffer(self.io.colliders);
         let inputs = SimInputs {
             instances: &instances,
             effects: &effects,
@@ -525,38 +552,5 @@ impl RenderPass for CoronaPass {
         }
         self.record(ctx, &inputs);
         Ok(())
-    }
-}
-
-#[cfg(feature = "gpu")]
-impl CoronaPass {
-    /// In a frame that draws no sprites, the mask this pass gives the frame.
-    fn clear_mask(&self, ctx: &mut PassContext) {
-        if !(self.reactive && self.mask_first) {
-            return;
-        }
-        let Some(mask) = ctx
-            .registry
-            .get::<&wgpu::TextureView>(ResourceKey::new(color::REACTIVE_MASK))
-        else {
-            return;
-        };
-        ctx.graphics_cmds()
-            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Particles Mask"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: mask,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
     }
 }

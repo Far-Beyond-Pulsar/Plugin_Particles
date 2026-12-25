@@ -127,8 +127,8 @@ fn placed(join: &Join, out: &SceneBufferProjection) -> Vec<ParticleInstanceRow> 
 
 /// The emitters the component at `row` plays.
 fn played(join: &Join, out: &SceneBufferProjection, row: u32) -> (u32, Vec<ParticleEmitterRow>) {
-    let handles: Vec<[u32; 2]> = join.read(out, helio_pass_corona::PARTICLE_EMITTERS_HANDLES);
-    let pool: Vec<ParticleEmitterRow> = join.read(out, helio_pass_corona::PARTICLE_EMITTERS_BUFFER);
+    let handles: Vec<[u32; 2]> = join.read(out, helio_pass_corona::PARTICLE_EMITTERS_HANDLES.name());
+    let pool: Vec<ParticleEmitterRow> = join.read(out, helio_pass_corona::PARTICLE_EMITTERS_BUFFER.name());
     let [first, count] = handles[row as usize];
     (
         first,
