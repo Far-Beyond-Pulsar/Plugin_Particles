@@ -87,8 +87,8 @@ pub struct ParticleEmitterComponent {
     #[property(category = "Shape")]
     pub turn_with_owner: bool,
 
-    /// Velocity at spawn (m/s): in world space, or the owner's with
-    /// `turn_with_owner`.
+    /// Velocity at spawn (m/s): in world space (on a planet, +Y is up where
+    /// the owner is), or the owner's with `turn_with_owner`.
     #[property(category = "Motion")]
     pub velocity: [f32; 3],
     /// Random spread of each velocity component (plus or minus).
@@ -97,7 +97,7 @@ pub struct ParticleEmitterComponent {
     /// Speed away from the shape's middle at spawn (m/s; along a cone's side).
     #[property(min = -1000.0, max = 1000.0, step = 0.1, category = "Motion")]
     pub outward_speed: f32,
-    /// Vertical acceleration (m/s²; negative falls).
+    /// Vertical acceleration (m/s²; negative falls, on a planet toward it).
     #[property(min = -1000.0, max = 1000.0, step = 0.1, category = "Motion")]
     pub gravity: f32,
     /// How fast the air slows them (share of the speed per second).
@@ -184,6 +184,10 @@ pub struct ParticleEmitterComponent {
     /// changes. Runtime state, not authored.
     #[serde(skip)]
     pub restarts: u32,
+    /// Away from the ground where its owner is ([`crate::stand`]). Runtime
+    /// state, not authored.
+    #[serde(skip)]
+    pub up: [f32; 3],
     /// The image `texture` names, as the world loaded it. Never authored.
     #[serde(skip)]
     pub image: BoundTexture,
@@ -241,6 +245,7 @@ impl Default for ParticleEmitterComponent {
             flipbook_rate: 0.0,
             burst_total: 0,
             restarts: 0,
+            up: [0.0, 1.0, 0.0],
             image: BoundTexture::default(),
             #[cfg(feature = "gpu")]
             loaded: BoundEffect::default(),

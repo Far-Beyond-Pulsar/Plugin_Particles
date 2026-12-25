@@ -41,6 +41,8 @@ struct ParticleInstance {
     tint: vec4<f32>,
     // The scene texture handle of each emitter's image.
     textures: array<u32, 8>,
+    // Away from the ground where it is (+Y in a level without planets).
+    up: vec4<f32>,
     // The owner's axes (unscaled), its position in the frame's space in `w`.
     axis_x: vec4<f32>,
     axis_y: vec4<f32>,
@@ -69,7 +71,8 @@ struct ParticleEmitter {
     // Sphere: radius in x. Box: half extents. Cone: base radius in x, half
     // angle (radians) in w. Ring: radius in x, thickness in y.
     shape_size: vec4<f32>,
-    // World units per second, or the owner's space (`EMITTER_ORIENTED`); w the
+    // World units per second as if the level's up were the component's own
+    // (`ParticleInstance::up`), or the owner's space (`EMITTER_ORIENTED`); w the
     // speed away from the shape's centre (along a cone's side).
     velocity: vec4<f32>,
     // w the spread of that outward speed.

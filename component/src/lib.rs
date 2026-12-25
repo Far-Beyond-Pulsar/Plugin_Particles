@@ -28,6 +28,8 @@ pub use rows::*;
 pub mod component;
 pub mod effect;
 pub mod emitter;
+pub mod stand;
 
 pub use component::*;
 pub use emitter::*;
+pub use stand::EmittersStand;

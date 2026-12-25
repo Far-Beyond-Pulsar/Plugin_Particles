@@ -176,6 +176,7 @@ pub struct ParticleInstanceRow {
     pub size_scale: f32,
     pub tint: [f32; 4],
     pub textures: [u32; PARTICLE_EFFECT_EMITTERS],
+    pub up: [f32; 4],
     pub axes: [[f32; 4]; 3],
     pub row: u32,
     pub generation: u32,
@@ -187,7 +188,7 @@ pub struct ParticleInstanceRow {
 unsafe impl pulsar_scenedb::Pod for ParticleInstanceRow {}
 
 /// Words of a source row: [`ParticleInstanceRow`] up to its axes.
-pub const SOURCE_WORDS: u32 = 16;
+pub const SOURCE_WORDS: u32 = 20;
 
 /// The placed components' rows, packed into [`MAX_PARTICLE_INSTANCES`].
 #[cfg(feature = "gpu")]
