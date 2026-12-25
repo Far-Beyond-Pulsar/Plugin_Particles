@@ -66,9 +66,7 @@ pub use settings::{ParticleSettings, PARTICLES};
 pub use sheet::{SHEET_COLUMNS, SHEET_ROWS, SPRITES};
 
 #[cfg(feature = "gpu")]
-use helio_core::graph::ports::{
-    Access, Buffer, Io, Opt, Port, PortDecl, Ports, Texture, Value,
-};
+use helio_core::graph::ports::{Access, Buffer, Io, Opt, Port, PortDecl, Ports, Texture, Value};
 #[cfg(feature = "gpu")]
 use helio_core::render_environment::ENVIRONMENT;
 #[cfg(feature = "gpu")]
@@ -247,8 +245,7 @@ pub(crate) struct CoronaBuild {
 impl CoronaPass {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, build: CoronaBuild) -> Self {
         let mut io = Io::default();
-        let ports =
-            CoronaPorts::declare_for(&mut io, build.reactive, !build.traced, build.traced);
+        let ports = CoronaPorts::declare_for(&mut io, build.reactive, !build.traced, build.traced);
         Self {
             decls: io.into_ports(),
             io: ports,
@@ -378,12 +375,10 @@ impl CoronaPass {
         let sprites = self.shading.sprites();
         let target = ctx.view(self.io.color);
         let depth = ctx.view(self.io.depth);
-        let mask = self.io.mask.map(|mask| {
-            (
-                ctx.view(mask),
-                ctx.load_op(mask, wgpu::Color::TRANSPARENT),
-            )
-        });
+        let mask = self
+            .io
+            .mask
+            .map(|mask| (ctx.view(mask), ctx.load_op(mask, wgpu::Color::TRANSPARENT)));
         let medium = ctx.try_value(self.io.medium);
         let table = ctx.try_value(self.io.material_table);
         let views = table.as_ref().map(|table| table.view_refs());
@@ -404,7 +399,8 @@ impl CoronaPass {
         };
         let attachments = [
             attachment(&target, wgpu::LoadOp::Load),
-            mask.as_ref().and_then(|(view, load)| attachment(view, *load)),
+            mask.as_ref()
+                .and_then(|(view, load)| attachment(view, *load)),
         ];
         ctx.begin_gpu_scope(&mut cmds, "Particles: draw");
         let mut pass = cmds.begin_render_pass(&wgpu::RenderPassDescriptor {

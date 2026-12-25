@@ -7,9 +7,7 @@
 use std::sync::{Arc, Mutex};
 
 use helio_core::graph::ports::{Contract, Io, Opt, Port, PortDecl, Ports, Texture, Value};
-use helio_core::{
-    DescriptorContext, PassContext, PortReads, RenderPass, Result as HelioResult,
-};
+use helio_core::{DescriptorContext, PassContext, PortReads, RenderPass, Result as HelioResult};
 use helio_frame_api::gbuffer;
 
 use crate::draw::{DrawInputs, DrawTarget, SpriteDraw};
