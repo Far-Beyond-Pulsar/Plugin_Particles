@@ -19,3 +19,17 @@ Particles.Panel.Effect: 粒子效果
 Particles.Panel.Empty: 效果会同时播放其所有发射器。请先添加一个。
 Particles.History.Toggle: 启用或停用发射器
 Particles.Panel.SearchProperties: "搜索属性"
+
+
+
+# Property categories (keyed by the English text)
+"Appearance": "外观"
+"Collision": "碰撞"
+"Effect": "特效"
+"Image": "图像"
+"Motion": "运动"
+"Particles": "粒子"
+"Shape": "形状"
+"Spawning": "生成"
+"Particle Effect": "粒子效果"
+"Particle Effect Editor": "粒子效果编辑器"

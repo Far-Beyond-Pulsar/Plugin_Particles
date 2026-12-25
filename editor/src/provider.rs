@@ -48,7 +48,7 @@ impl BuiltinEditorProvider for ParticleEffectEditorProvider {
         vec![FileTypeDefinition {
             id: FileTypeId::new(PARTICLE_EFFECT_EXTENSION),
             extension: PARTICLE_EFFECT_EXTENSION.to_owned(),
-            display_name: "Particle Effect".to_owned(),
+            display_name: "Particle Effect".to_string(),
             icon: ICON,
             color: gpui::rgb(0xD9643A).into(),
             structure: FileStructure::Standalone,
@@ -62,7 +62,7 @@ impl BuiltinEditorProvider for ParticleEffectEditorProvider {
     fn editors(&self) -> Vec<EditorMetadata> {
         vec![EditorMetadata {
             id: EditorId::new(EDITOR_ID),
-            display_name: "Particle Effect Editor".into(),
+            display_name: "Particle Effect Editor".to_string(),
             supported_file_types: vec![FileTypeId::new(PARTICLE_EFFECT_EXTENSION)],
         }]
     }
