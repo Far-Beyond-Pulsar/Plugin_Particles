@@ -602,10 +602,15 @@ fn cs_spawn(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
     // the slots come back in the order the GPU's threads free them.
     let seed = helio_pcg(job.before + lane
         + helio_pcg(frame.step + helio_pcg(instance.row * EFFECT_EMITTERS + job.emitter)));
-    // Spread evenly over the step: a fast owner leaves a line, not clumps.
+    // Spread evenly over the step.
     let share = (f32(job.before + lane) + particle_random(seed, 4u)) / f32(job.of_);
-    let link = links[instance.row];
-    let here = mix(link.position, instance_position(instance), share);
+    var here = instance_position(instance);
+    // Born along the owner's way, so a fast one leaves a line, not clumps. One
+    // that follows keeps its place beside the owner for life, so it is born
+    // where the owner is now.
+    if (e.flags & EMITTER_FOLLOWS) == 0u {
+        here = mix(links[instance.row].position, here, share);
+    }
 
     let born = birth(e, seed);
     var velocity = e.velocity.xyz + e.velocity_variation.xyz
