@@ -69,28 +69,61 @@ pub struct EffectDocument {
     /// Why the file could not be read. It is never written over.
     unreadable: Option<String>,
     save_error: Option<String>,
-    /// Others' edits are in no history of ours, and not saved either.
-    unsaved_from_others: bool,
+    /// The file differs from the effect in a way the history does not tell:
+    /// others' edits, or an undo made while an older state was being written.
+    unsaved_outside_history: bool,
+    /// The file is not read yet. Nothing can change or save the effect then:
+    /// what it holds is not the file's.
+    loading: bool,
 }
 
 impl EffectDocument {
-    pub fn open(path: PathBuf) -> Self {
-        let mut document = Self {
+    /// The document of the file at `path`, before it is read: see
+    /// [`Self::read`] and [`Self::loaded`].
+    pub fn loading(path: PathBuf) -> Self {
+        Self {
             path,
             effect: ParticleEffect::default(),
             history: Default::default(),
             unreadable: None,
             save_error: None,
-            unsaved_from_others: false,
-        };
-        match engine_fs::virtual_fs::read_to_string(&document.path)
+            unsaved_outside_history: false,
+            loading: true,
+        }
+    }
+
+    /// Reads the effect in the file at `path`. Blocks: not for the UI thread.
+    pub fn read(path: &Path) -> Result<ParticleEffect, String> {
+        engine_fs::virtual_fs::read_to_string(path)
             .map_err(|error| error.to_string())
             .and_then(|text| ParticleEffect::from_json(&text))
-        {
-            Ok(effect) => document.effect = effect,
-            Err(error) => document.unreadable = Some(error),
+    }
+
+    /// Takes in what [`Self::read`] found.
+    pub fn loaded(&mut self, read: Result<ParticleEffect, String>) {
+        self.loading = false;
+        match read {
+            Ok(effect) => self.effect = effect,
+            Err(error) => self.unreadable = Some(error),
         }
+    }
+
+    /// Reads and returns the document in one blocking step.
+    #[cfg(test)]
+    pub fn open(path: PathBuf) -> Self {
+        let read = Self::read(&path);
+        let mut document = Self::loading(path);
+        document.loaded(read);
         document
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
+    /// Whether the effect is the file's, so that it may be changed and saved.
+    pub fn readable(&self) -> bool {
+        !self.loading && self.unreadable.is_none()
     }
 
     /// Lets the host's Edit menu see this file's history.
@@ -115,7 +148,7 @@ impl EffectDocument {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.unsaved_from_others || lock(&self.history).is_dirty()
+        self.unsaved_outside_history || lock(&self.history).is_dirty()
     }
 
     pub fn can_undo(&self) -> bool {
@@ -128,17 +161,16 @@ impl EffectDocument {
 
     /// The effect as shared editing sees it; none while it is not the file's.
     pub fn shared(&self) -> Option<Json> {
-        self.unreadable
-            .is_none()
+        self.readable()
             .then(|| serde_json::to_value(&self.effect).ok())?
     }
 
     /// Takes in what others made of it. Returns whether it changed.
     pub fn take_shared(&mut self, model: Json) -> bool {
-        if self.unreadable.is_some() || !self.replace(model) {
+        if !self.readable() || !self.replace(model) {
             return false;
         }
-        self.unsaved_from_others = true;
+        self.unsaved_outside_history = true;
         true
     }
 
@@ -164,7 +196,7 @@ impl EffectDocument {
         field: Option<String>,
         change: impl FnOnce(&mut ParticleEffect),
     ) -> bool {
-        if self.unreadable.is_some() {
+        if !self.readable() {
             return false;
         }
         let before = self.effect.clone();
@@ -185,7 +217,7 @@ impl EffectDocument {
     /// Whether `action` does anything to the emitter at `at`.
     pub fn can(&self, action: ListAction, at: usize) -> bool {
         let held = self.effect.emitters.len();
-        self.unreadable.is_none()
+        self.readable()
             && match action {
                 ListAction::Add => held < PARTICLE_EFFECT_EMITTERS,
                 ListAction::Duplicate => at < held && held < PARTICLE_EFFECT_EMITTERS,
@@ -256,21 +288,34 @@ impl EffectDocument {
         next.is_some_and(|next| self.replace(next))
     }
 
-    pub fn save(&mut self) {
-        if self.unreadable.is_some() {
+    /// The effect to write and its text; none when there is nothing that may
+    /// be written. Hand the outcome to [`Self::written`].
+    pub fn to_write(&mut self) -> Option<(ParticleEffect, String)> {
+        if !self.readable() {
+            return None;
+        }
+        match self.effect.to_json() {
+            Ok(text) => Some((self.effect.clone(), text)),
+            Err(error) => {
+                tracing::error!("could not save '{}': {error}", self.path.display());
+                self.save_error = Some(error);
+                None
+            }
+        }
+    }
+
+    /// Takes in how writing `effect` went. It is saved only if nothing
+    /// changed it meanwhile.
+    pub fn written(&mut self, effect: &ParticleEffect, result: Result<(), String>) {
+        self.save_error = result.err();
+        if self.save_error.is_some() {
             return;
         }
-        let written = self.effect.to_json().and_then(|text| {
-            engine_fs::virtual_fs::write_file(&self.path, text.as_bytes())
-                .map_err(|error| error.to_string())
-        });
-        self.save_error = written.err();
-        match &self.save_error {
-            None => {
-                lock(&self.history).mark_saved();
-                self.unsaved_from_others = false;
-            }
-            Some(error) => tracing::error!("could not save '{}': {error}", self.path.display()),
+        if *effect == self.effect {
+            lock(&self.history).mark_saved();
+            self.unsaved_outside_history = false;
+        } else {
+            self.unsaved_outside_history = true;
         }
     }
 }
@@ -284,6 +329,43 @@ mod tests {
         let path = dir.path().join("fire.particles");
         engine_fs::virtual_fs::write_file(&path, text.as_bytes()).unwrap();
         (dir, path)
+    }
+
+    fn write(document: &EffectDocument, text: &str) -> Result<(), String> {
+        engine_fs::virtual_fs::write_file(document.path(), text.as_bytes())
+            .map_err(|error| error.to_string())
+    }
+
+    fn save(document: &mut EffectDocument) {
+        if let Some((effect, text)) = document.to_write() {
+            let result = write(document, &text);
+            document.written(&effect, result);
+        }
+    }
+
+    #[test]
+    fn nothing_changes_or_saves_a_file_that_is_not_read_yet() {
+        let (_dir, path) = file(r#"{ "emitters": [{ "name": "Fire" }] }"#);
+        let mut document = EffectDocument::loading(path);
+        assert_eq!(document.act(ListAction::Add, 0), 0);
+        assert!(!document.edit("Rate", None, |effect| effect.emitters.clear()));
+        assert!(document.to_write().is_none() && document.shared().is_none());
+        assert!(!document.is_dirty());
+    }
+
+    #[test]
+    fn an_edit_or_undo_made_while_saving_stays_unsaved() {
+        let (_dir, path) = file(r#"{ "emitters": [{ "name": "Fire" }] }"#);
+        let mut document = EffectDocument::open(path);
+        document.edit("Rate", None, |effect| effect.emitters[0].rate = 10.0);
+        let (effect, text) = document.to_write().unwrap();
+        // Back to the state of the last save, while the newer one is written.
+        assert!(document.undo());
+        let result = write(&document, &text);
+        document.written(&effect, result);
+        assert!(document.is_dirty());
+        save(&mut document);
+        assert!(!document.is_dirty());
     }
 
     fn names(document: &EffectDocument) -> Vec<&str> {
@@ -305,7 +387,7 @@ mod tests {
             });
         }
         assert!(document.is_dirty());
-        document.save();
+        save(&mut document);
         assert!(!document.is_dirty());
         assert_eq!(EffectDocument::open(path).emitters()[0].rate, 30.0);
         assert!(document.undo());
@@ -347,7 +429,7 @@ mod tests {
         let mut document = EffectDocument::open(path.clone());
         assert!(document.unreadable().is_some());
         assert_eq!(document.act(ListAction::Add, 0), 0);
-        document.save();
+        save(&mut document);
         assert_eq!(
             engine_fs::virtual_fs::read_to_string(&path).unwrap(),
             "{ not an effect"

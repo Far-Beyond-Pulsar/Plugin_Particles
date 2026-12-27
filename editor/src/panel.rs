@@ -17,6 +17,7 @@ use ui::dock::{Panel, PanelEvent};
 use ui::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
+use ui_common::document_io;
 use ui_common::inspector_model::{CardDesc, PropDesc};
 use ui_common::{Inspector, InspectorRow, PropertyStateManager, render_property_row_runtime};
 
@@ -35,6 +36,8 @@ pub struct ParticleEffectEditor {
     editors: PropertyStateManager,
     focus: FocusHandle,
     _share: ModelShare,
+    /// Reads the file once; the effect is not shown until it has.
+    _load: Task<()>,
 }
 
 /// Whether `emitter` reads the property `name` as it is set up now.
@@ -61,7 +64,11 @@ impl ParticleEffectEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let document = EffectDocument::open(path);
+        let load = document_io::read(cx, &path, EffectDocument::read, |editor, read, cx| {
+            editor.document.loaded(read);
+            editor.changed(cx);
+        });
+        let document = EffectDocument::loading(path);
         if let Some(undo) = undo {
             document.adopt_undo(undo);
         }
@@ -88,6 +95,7 @@ impl ParticleEffectEditor {
             editors,
             focus: cx.focus_handle(),
             _share: share_model(&["emitters/**"], window, cx),
+            _load: load,
         };
         editor.lay_out();
         editor
@@ -193,8 +201,23 @@ impl ParticleEffectEditor {
         cx.notify();
     }
 
+    /// Writes the effect off the UI thread; it stays unsaved until the file
+    /// has it.
     pub fn save(&mut self, cx: &mut Context<Self>) {
-        self.document.save();
+        if let Some((effect, text)) = self.document.to_write() {
+            document_io::write(
+                cx,
+                self.document.path().to_path_buf(),
+                move |path| {
+                    engine_fs::virtual_fs::write_file(path, text.as_bytes())
+                        .map_err(|error| error.to_string())
+                },
+                move |editor, result, cx| {
+                    editor.document.written(&effect, result);
+                    cx.notify();
+                },
+            );
+        }
         cx.notify();
     }
 
@@ -267,7 +290,7 @@ impl ParticleEffectEditor {
 
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let dirty = self.document.is_dirty();
-        let readable = self.document.unreadable().is_none();
+        let readable = self.document.readable();
         h_flex()
             .w_full()
             .flex_shrink_0()
@@ -455,7 +478,7 @@ impl ParticleEffectEditor {
 
 impl SharedModel for ParticleEffectEditor {
     fn shared_file(&self, _cx: &App) -> Option<PathBuf> {
-        let readable = self.document.unreadable().is_none();
+        let readable = self.document.readable();
         readable.then(|| self.document.path().to_path_buf())
     }
 
@@ -514,6 +537,9 @@ impl Panel for ParticleEffectEditor {
 
 impl Render for ParticleEffectEditor {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.document.is_loading() {
+            return document_io::loading_view(cx);
+        }
         for (card, property, rows) in self.editors.virtual_row_counts(cx) {
             self.inspector.set_extra_rows(&card, &property, rows);
         }
@@ -549,5 +575,6 @@ impl Render for ParticleEffectEditor {
                     .child(self.emitter_list(cx))
                     .child(div().flex_1().min_w_0().h_full().child(properties)),
             )
+            .into_any_element()
     }
 }

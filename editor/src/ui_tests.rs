@@ -105,6 +105,8 @@ fn an_effect_is_edited_undone_and_saved(cx: &mut TestAppContext) {
     assert_eq!(held[1], smoke);
 
     editor.update(cx, |editor, cx| editor.save(cx));
+    ui_common::document_io::wait_for_writes();
+    cx.run_until_parked();
     let saved = engine_fs::virtual_fs::read_to_string(&path).unwrap();
     let saved = particles_component::effect::ParticleEffect::from_json(&saved).unwrap();
     assert_eq!(saved.emitters, held);
