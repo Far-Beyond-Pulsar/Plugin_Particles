@@ -661,3 +661,43 @@ fn particles_hold_their_place_in_the_world() {
     close(xs(&player, 0), -98.0);
     close(xs(&player, 1), -95.0);
 }
+
+/// A particle that follows its owner keeps its place beside it for life, so it
+/// is born where the owner is, not along the way the owner flew in the step;
+/// one that stays in the world is born along that way.
+#[test]
+fn a_fast_owners_followers_are_born_at_it() {
+    let mut follows = still();
+    follows.flags = emitter_flags::FOLLOWS;
+    let Some(mut player) = Player::new(&[&[still()], &[follows]]) else {
+        return;
+    };
+    let place = |x: f32, burst: u32| [at(0, [x, 0.0, 0.0], burst), at(1, [x, 0.0, 0.0], burst)];
+    player.step(&place(0.0, 0));
+    // Born in a step the owner flies 10 m in, then one more step of flight.
+    player.step(&place(10.0, 100));
+    player.step(&place(20.0, 100));
+    let alive = player.alive();
+    let xs = |row: u32| -> Vec<f32> {
+        let xs: Vec<f32> = alive
+            .iter()
+            .filter(|p| p.owner == row)
+            .map(|p| p.position[0])
+            .collect();
+        assert_eq!(xs.len(), 100);
+        xs
+    };
+    let followers = xs(1);
+    assert!(
+        followers.iter().all(|x| (x - 20.0).abs() < 1e-3),
+        "at the owner: {followers:?}"
+    );
+    let left = xs(0);
+    let (lo, hi) = left
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(lo, hi), &x| (lo.min(x), hi.max(x)));
+    assert!(
+        (0.0..1.0).contains(&lo) && hi > 9.0 && hi <= 10.0,
+        "along the way: {lo} to {hi}"
+    );
+}
