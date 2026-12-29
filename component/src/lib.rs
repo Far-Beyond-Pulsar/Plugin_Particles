@@ -33,7 +33,9 @@ pub mod component;
 pub mod effect;
 pub mod emitter;
 pub mod stand;
+pub mod timeline;
 
 pub use component::*;
 pub use emitter::*;
 pub use stand::EmittersStand;
+pub use timeline::{PARTICLE_DRIVER, PARTICLE_DRIVER_EXTENSIONS, PARTICLE_DRIVER_NAME};

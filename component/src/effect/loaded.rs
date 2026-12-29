@@ -7,7 +7,6 @@ use helio_component::texture_assets::{LoadedTexture, resident_slot_staged, textu
 use helio_pass_corona::{NO_TEXTURE, PENDING_TEXTURE, ParticleEmitterRow};
 use pulsar_scenedb::gpu::GpuMirrorHandle;
 use pulsar_scenedb::{AssetDependency, AssetPayload, AssetView};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 /// An emitter's image, as it was loaded with the effect.
@@ -60,13 +59,7 @@ impl LoadedEffect {
 /// The kind's loader (on a SceneDB worker thread).
 pub fn load(source: &str) -> Result<AssetPayload, String> {
     profiling::profile_scope!("ParticleEffect::load");
-    let root = engine_state::get_project_path().map_or_else(PathBuf::new, PathBuf::from);
-    let path = helio_component::subsystems::resolve_asset_path(&root, source);
-    let text = engine_fs::virtual_fs::read_to_string(&path)
-        .map_err(|error| format!("could not read '{}': {error}", path.display()))?;
-    let effect =
-        ParticleEffect::from_json(&text).map_err(|error| format!("'{source}': {error}"))?;
-    Ok(Arc::new(effect))
+    Ok(Arc::new(read_effect(source)?))
 }
 
 /// The images a loaded effect's emitters show, in their order.

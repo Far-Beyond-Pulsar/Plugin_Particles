@@ -35,6 +35,10 @@ pulsar_scenedb = { workspace = true }
 pulsar_scenedb_derive = { workspace = true }
 pulsar_world_registry = { workspace = true }
 pulsar_scene_model = { workspace = true }
+# Effects as clips on a timeline: the driver, and the job that reads a file's
+# length.
+pulsar_timeline = { workspace = true }
+helio-tasks = { workspace = true }
 # Which way is up at an emitter.
 pulsar_gravity = { workspace = true }
 # The rain and the snow: where one looks from, the weather there, and the water

@@ -15,6 +15,14 @@
 //   cs_args      the pool's counts, and the dispatches that follow them
 //   cs_spawn     the new particles
 //
+// A component a timeline drives (`INSTANCE_TIMED`) has no clock of its own:
+// its particles are a function of the time it is given. Each particle the rate
+// or a timed burst gives has a number and a moment of birth, and takes its
+// randomness from the number. A step forwards spawns those born in it; a jump
+// (backwards, far forwards, shown again) empties the component and spawns, in
+// that one step, every particle still alive at the new time, each moved from
+// its birth to now.
+//
 // `cs_reset` empties the pool; `cs_adopt` runs once for a pass made while the
 // scene was already playing (`CoronaPass::is_member`).
 
@@ -27,6 +35,8 @@ struct SimFrame {
     // How far the frame's origin moved since the particles last moved.
     origin_shift: vec3<f32>,
     time: f32,
+    // Particle steps a jump's particles may take together.
+    catch_up: u32,
 }
 
 // The pool's counts and the arguments written from them.
@@ -50,14 +60,19 @@ struct Pool {
 
 // Up to 64 particles for one emitter: a workgroup of `cs_spawn`.
 struct Job {
-    instance: u32,
-    emitter: u32,
+    // `job_slot`: the packed component and its emitter.
+    slot: u32,
     // Of this step's spawned particles, the first.
     first: u32,
     count: u32,
     // Of the `of_` particles the emitter spawns this step, those before it.
     before: u32,
     of_: u32,
+    // Of a timed component's: the first one's moment of birth on the emitter's
+    // clock, the seconds to each next one, and the first one's number.
+    born: f32,
+    every: f32,
+    number: u32,
 }
 
 // Colliders one component's particles meet at once (`sim::REACH_BYTES`).
@@ -75,6 +90,21 @@ const REACH_NONE: i32 = 0x7fffffff;
 // a time that grows for hours loses the length of a step.
 const ENDLESS_CLOCK: f32 = 16384.0;
 
+// A timed component whose time moved further than this in one step jumped.
+const TIMED_STEP: f32 = 0.25;
+// A time no component has: nothing of a timed component is shown yet.
+const NEVER: f32 = -1.0e30;
+// The longest step a jump's particles are moved by, and the most steps each
+// takes.
+const CATCH_UP_DT: f32 = 1.0 / 30.0;
+const CATCH_UP_STEPS: u32 = 64u;
+// The farthest back a jump looks for particles still alive.
+const CATCH_UP_SPAN: f32 = 600.0;
+// Most jobs one emitter gets in a step, and how many of its runs' bursts a
+// jump goes back over.
+const EMITTER_SPANS: u32 = 12u;
+const BURST_RUNS: u32 = 8u;
+
 // What a component's particles can touch: the ones that collide are kept in a
 // box as they move, and the next step tests only the colliders reaching it.
 struct Reach {
@@ -88,6 +118,13 @@ struct Reach {
     // 0: none collides.
     radius: f32,
     colliders: array<u32, 64>,
+    // This step's clock for the component: how far it moves its particles,
+    // and, of a timed one, its time now and before.
+    dt: f32,
+    now: f32,
+    before: f32,
+    // 1: a timed one jumped, and starts over in this step.
+    jumped: u32,
 }
 
 @group(0) @binding(0) var<uniform> frame: SimFrame;
@@ -185,28 +222,74 @@ fn cs_link(@builtin(global_invocation_id) id: vec3<u32>) {
     let placed_before = link.stamp + 1u == frame.step;
     let goes_on = placed_before && link.restarts == instance.restarts;
     let effect = effect_of(instance.row);
+    var clock = StepClock(frame.dt, 0.0, 0.0, 0u);
+    // What the states of a timed component keep: its time, and in `carry`
+    // (below 0, which a free one's never is) the stop it had.
+    var held = EmitterState(0.0, 0.0);
+    if (instance.flags & INSTANCE_TIMED) != 0u {
+        let now = instance.play.x;
+        let stop_code = -1.0 - instance.play.y;
+        var before = NEVER;
+        var code = stop_code;
+        if goes_on {
+            let kept = states_before[link.packed * EFFECT_EMITTERS];
+            if kept.carry < 0.0 {
+                before = kept.time;
+                code = kept.carry;
+            }
+        }
+        // A stop moved to before the time shown takes particles with it, or
+        // brings them back.
+        let restopped = code != stop_code && min(instance.play.y, -1.0 - code) < before;
+        let jumped = before <= NEVER || now < before || now - before > TIMED_STEP || restopped;
+        clock = StepClock(select(now - before, 0.0, jumped), now, before, u32(jumped));
+        // Hidden or still loading: what it showed is gone when it shows.
+        held = EmitterState(stop_code, select(now, NEVER, instance.hidden != 0u || effect.y == 0u));
+    }
     for (var e = 0u; e < EFFECT_EMITTERS; e++) {
         var state = EmitterState(0.0, 0.0);
-        if goes_on {
-            state = states_before[link.packed * EFFECT_EMITTERS + e];
-        } else if e < effect.y {
-            state.time = -emitters[effect.x + e].delay;
+        if (instance.flags & INSTANCE_TIMED) != 0u {
+            state = held;
+        } else {
+            var goes = goes_on;
+            if goes {
+                state = states_before[link.packed * EFFECT_EMITTERS + e];
+                // A timeline let it go: its own clock begins.
+                goes = state.carry >= 0.0;
+            }
+            if !goes {
+                state = EmitterState(0.0, 0.0);
+                if e < effect.y {
+                    state.time = -emitters[effect.x + e].delay;
+                }
+            }
         }
         states[packed * EFFECT_EMITTERS + e] = state;
     }
     if placed_before {
         link.position -= frame.origin_shift;
     }
-    reach_for(instance, link, packed, placed_before);
-    if placed_before {
-        // Born along the way from there.
-    } else {
+    reaches[packed].dt = clock.dt;
+    reaches[packed].now = clock.now;
+    reaches[packed].before = clock.before;
+    reaches[packed].jumped = clock.jumped;
+    // What a jump spawns is born where the component is, and moves from there.
+    let carried_on = placed_before && clock.jumped == 0u;
+    reach_for(instance, link, packed, carried_on);
+    if !carried_on {
         link.position = instance_position(instance);
     }
     link.stamp = frame.step;
     link.packed = packed;
     link.restarts = instance.restarts;
     links[instance.row] = link;
+}
+
+struct StepClock {
+    dt: f32,
+    now: f32,
+    before: f32,
+    jumped: u32,
 }
 
 // ── Reach ───────────────────────────────────────────────────────────────────
@@ -238,10 +321,15 @@ fn reach_for(instance: ParticleInstance, link: Link, packed: u32, placed_before:
     var born = 0.0;
     var margin = 0.0;
     var push = 0.0;
+    // How long a particle may move in this step.
+    var span = reaches[packed].dt;
     for (var i = 0u; i < effect.y; i++) {
         let e = emitters[effect.x + i];
         if (e.flags & EMITTER_COLLIDES) == 0u { continue; }
         collides = true;
+        if reaches[packed].jumped != 0u {
+            span = max(span, longest_life(e));
+        }
         born = max(born, length(e.shape_size.xyz));
         fastest = max(fastest, length(e.velocity.xyz) + length(e.velocity_variation.xyz)
             + abs(e.velocity.w) + abs(e.velocity_variation.w));
@@ -252,7 +340,7 @@ fn reach_for(instance: ParticleInstance, link: Link, packed: u32, placed_before:
     }
     lo = min(lo, min(here, from_) - born);
     hi = max(hi, max(here, from_) + born);
-    let far = margin + (fastest + push * frame.dt) * frame.dt;
+    let far = margin + (fastest + push * span) * span;
     reaches[packed].center = (lo + hi) * 0.5;
     reaches[packed].radius = select(0.0, length(hi - lo) * 0.5 + far, collides);
 }
@@ -391,13 +479,14 @@ fn collider_radius(e: ParticleEmitter, size_scale: f32) -> f32 {
     return max(e.collision_radius * e.size * size_scale * 0.5, 1e-3);
 }
 
-// Moves `p`, of the component at `packed`, by `dt`.
-fn step_particle(p: Particle, e: ParticleEmitter, dt: f32, instance: ParticleInstance, packed: u32) -> Motion {
+// Moves `p`, of the component at `packed`, by `dt`, at `time` of the air's
+// swirl.
+fn step_particle(p: Particle, e: ParticleEmitter, dt: f32, time: f32, instance: ParticleInstance, packed: u32) -> Motion {
     var m = Motion(p.position, p.velocity, false);
     m.velocity += instance_stand(instance, e.acceleration.xyz) * dt;
     if e.turbulence > 0.0 {
         // The air's flow drags the particle along with it, over a second.
-        m.velocity += swirl(p.position * (6.2831853 / max(e.turbulence_size, 1e-3)), frame.time * e.turbulence_speed)
+        m.velocity += swirl(p.position * (6.2831853 / max(e.turbulence_size, 1e-3)), time * e.turbulence_speed)
             * (e.turbulence * dt);
     }
     if e.acceleration.w > 0.0 {
@@ -425,17 +514,22 @@ fn cs_simulate(@builtin(global_invocation_id) id: vec3<u32>) {
     if lives {
         let instance = instances[link.packed];
         let effect = effect_of(p.owner);
-        lives = instance.hidden == 0u && emitter < effect.y;
+        lives = instance.hidden == 0u && emitter < effect.y && reaches[link.packed].jumped == 0u;
         if lives {
+            let dt = reaches[link.packed].dt;
+            var time = frame.time;
+            if (instance.flags & INSTANCE_TIMED) != 0u {
+                time = reaches[link.packed].now;
+            }
             let e = emitters[effect.x + emitter];
             p.position -= frame.origin_shift;
             if (e.flags & EMITTER_FOLLOWS) != 0u {
                 p.position += instance_position(instance) - link.position;
             }
-            let m = step_particle(p, e, frame.dt, instance, link.packed);
+            let m = step_particle(p, e, dt, time, instance, link.packed);
             p.position = m.position;
             p.velocity = m.velocity;
-            p.age += frame.dt;
+            p.age += dt;
             if m.touched {
                 p.age += p.lifetime * e.collision_loss;
             }
@@ -497,6 +591,84 @@ fn own_spawns(e: ParticleEmitter, state: ptr<function, EmitterState>, seed: u32)
     return floor(wanted + 0.5) + e.rate * select(to - from_, frame.dt, endless && start >= 0.0);
 }
 
+// The longest a particle of `e` lives.
+fn longest_life(e: ParticleEmitter) -> f32 {
+    return min(max(e.lifetime + abs(e.lifetime_variation), 0.01), CATCH_UP_SPAN);
+}
+
+fn job_slot(packed: u32, emitter: u32) -> u32 {
+    return packed * EFFECT_EMITTERS + emitter;
+}
+
+// What one emitter may still spawn in this step.
+struct Wanted {
+    packed: u32,
+    emitter: u32,
+    // Particles of its own limit, free ones of the pool, jobs.
+    room: u32,
+    available: u32,
+    spans: u32,
+}
+
+// Gives jobs to `count` particles born from `born`, `every` apart, numbered
+// from `number`.
+fn spawn_span(w: ptr<function, Wanted>, count_: u32, born: f32, every: f32, number: u32) {
+    let count = min(count_, (*w).room);
+    if count == 0u || (*w).spans == 0u { return; }
+    (*w).spans -= 1u;
+    (*w).room -= count;
+    let first = atomicAdd(&pool.asked, count);
+    let granted = min(count, (*w).available - min(first, (*w).available));
+    for (var before = 0u; before < granted; before += 64u) {
+        let job = atomicAdd(&pool.jobs, 1u);
+        if job >= arrayLength(&jobs) { break; }
+        jobs[job] = Job(job_slot((*w).packed, (*w).emitter), first + before, min(granted - before, 64u),
+            before, granted, born, every, number);
+    }
+}
+
+// The rate's and the timed bursts' particles of a timed component's emitter
+// born from `from_` until before `to` on its clock, the latest first when
+// there is no room for all. `seed` tells the emitter apart.
+fn timed_spawns(w: ptr<function, Wanted>, e: ParticleEmitter, from_: f32, to: f32, seed: u32) {
+    var bursts = 0u;
+    if e.burst_count > 0u {
+        var run = 0u;
+        var first_run = 0u;
+        if e.duration > 0.0 {
+            run = u32(max(to, 0.0) / e.duration);
+            first_run = u32(max(from_, 0.0) / e.duration);
+            if e.loops != 0u {
+                run = min(run, e.loops - 1u);
+            }
+            first_run = max(first_run, run - min(run, BURST_RUNS - 1u));
+        }
+        for (var back = 0u; run >= first_run && back <= run - first_run; back++) {
+            let r = run - back;
+            for (var b = 0u; b < min(e.burst_count, EMITTER_BURSTS); b++) {
+                let burst = e.bursts[b];
+                if e.duration > 0.0 && burst.x >= e.duration { continue; }
+                let born = f32(r) * e.duration + burst.x;
+                if born < from_ || born >= to { continue; }
+                // One job is left for the rate.
+                if (*w).spans <= 1u { continue; }
+                let number = helio_pcg(seed + r * EMITTER_BURSTS + b + 1u);
+                let count = u32(max(burst.y + burst.z * particle_spread(number, 1u), 0.0) + 0.5);
+                spawn_span(w, count, born, 0.0, number);
+            }
+        }
+    }
+    if e.rate > 0.0 {
+        let first = u32(ceil(from_ * e.rate));
+        let past = u32(ceil(to * e.rate));
+        if past > first {
+            let count = min(past - first, (*w).room);
+            let oldest = past - count;
+            spawn_span(w, count, f32(oldest) / e.rate, 1.0 / e.rate, oldest);
+        }
+    }
+}
+
 @compute @workgroup_size(64)
 fn cs_plan(@builtin(global_invocation_id) id: vec3<u32>) {
     let packed = id.x;
@@ -509,26 +681,39 @@ fn cs_plan(@builtin(global_invocation_id) id: vec3<u32>) {
     if instance.hidden != 0u { return; }
     let effect = effect_of(instance.row);
     let available = atomicLoad(&pool.free);
+    let timed = (instance.flags & INSTANCE_TIMED) != 0u;
     for (var i = 0u; i < effect.y; i++) {
         let e = emitters[effect.x + i];
         let slot = packed * EFFECT_EMITTERS + i;
-        var state = states[slot];
+        let most = min(e.max_particles, frame.pool);
+        var w = Wanted(packed, i, most - min(atomicLoad(&pool.alive[slot]), most), available, EMITTER_SPANS);
         var wanted = f32(asked) * e.burst_scale;
-        if (instance.flags & INSTANCE_SPAWNING) != 0u {
-            wanted += state.carry + own_spawns(e, &state, helio_pcg(slot + helio_pcg(frame.step)));
+        if !timed {
+            var state = states[slot];
+            if (instance.flags & INSTANCE_SPAWNING) != 0u {
+                wanted += state.carry + own_spawns(e, &state, helio_pcg(slot + helio_pcg(frame.step)));
+            }
+            state.carry = wanted - floor(wanted);
+            states[slot] = state;
         }
-        let room = min(e.max_particles, frame.pool) - min(atomicLoad(&pool.alive[slot]), min(e.max_particles, frame.pool));
-        let whole = floor(wanted);
-        state.carry = wanted - whole;
-        states[slot] = state;
-        let count = min(u32(min(whole, 4294967040.0)), room);
-        if count == 0u { continue; }
-        let first = atomicAdd(&pool.asked, count);
-        let granted = min(count, available - min(first, available));
-        for (var before = 0u; before < granted; before += 64u) {
-            let job = atomicAdd(&pool.jobs, 1u);
-            if job >= arrayLength(&jobs) { break; }
-            jobs[job] = Job(packed, i, first + before, min(granted - before, 64u), before, granted);
+        // Scripts' bursts of a timed one are born now, and are not part of
+        // its time: a jump does not bring them back.
+        let now = reaches[packed].now - e.delay;
+        let count = u32(min(floor(wanted), 4294967040.0));
+        spawn_span(&w, count, now, 0.0, helio_pcg(frame.step));
+        if timed && (instance.flags & INSTANCE_SPAWNING) != 0u {
+            var from_ = reaches[packed].before - e.delay;
+            if reaches[packed].jumped != 0u {
+                from_ = now - longest_life(e);
+            }
+            var end = min(now, instance.play.y - e.delay);
+            if e.duration > 0.0 && e.loops != 0u {
+                end = min(end, e.duration * f32(e.loops));
+            }
+            from_ = max(from_, 0.0);
+            if end > from_ {
+                timed_spawns(&w, e, from_, end, helio_pcg(instance.row * EFFECT_EMITTERS + i));
+            }
         }
     }
 }
@@ -596,22 +781,64 @@ fn birth(e: ParticleEmitter, seed: u32) -> Birth {
     }
 }
 
+// Moves a particle a jump spawns from its birth to `age`, in the steps the
+// frame's budget leaves it. One that would have died by then is dead: nothing
+// draws it, and the next step frees its slot.
+fn catch_up(born: Particle, e: ParticleEmitter, age: f32, instance: ParticleInstance, packed: u32) -> Particle {
+    var p = born;
+    if age >= p.lifetime {
+        p.age = p.lifetime;
+        return p;
+    }
+    let most = clamp(frame.catch_up / max(atomicLoad(&pool.asked), 1u), 1u, CATCH_UP_STEPS);
+    let steps = clamp(u32(ceil(age / CATCH_UP_DT)), 1u, most);
+    let h = age / f32(steps);
+    let from_ = reaches[packed].now - age;
+    for (var s = 0u; s < steps && p.age < p.lifetime; s++) {
+        let m = step_particle(p, e, h, from_ + h * f32(s + 1u), instance, packed);
+        p.position = m.position;
+        p.velocity = m.velocity;
+        p.age += h;
+        if m.touched {
+            p.age += p.lifetime * e.collision_loss;
+        }
+    }
+    p.age = min(p.age, p.lifetime);
+    return p;
+}
+
 @compute @workgroup_size(64)
 fn cs_spawn(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
     let job = jobs[group.x];
     if lane >= job.count { return; }
-    let instance = instances[job.instance];
+    let packed = job.slot / EFFECT_EMITTERS;
+    let emitter = job.slot % EFFECT_EMITTERS;
+    let instance = instances[packed];
     let effect = effect_of(instance.row);
-    let e = emitters[effect.x + job.emitter];
+    let e = emitters[effect.x + emitter];
     let taken = job.first + lane;
     let index = free[pool.spawn_free - 1u - taken];
 
     // Its number among the emitter's births of this step, not the slot it takes:
     // the slots come back in the order the GPU's threads free them.
-    let seed = helio_pcg(job.before + lane
-        + helio_pcg(frame.step + helio_pcg(instance.row * EFFECT_EMITTERS + job.emitter)));
+    // A timed one's is the particle's number, whatever step spawns it.
+    let timed = (instance.flags & INSTANCE_TIMED) != 0u;
+    let who = helio_pcg(instance.row * EFFECT_EMITTERS + emitter);
+    var seed = helio_pcg(job.before + lane + helio_pcg(frame.step + who));
     // Spread evenly over the step.
-    let share = (f32(job.before + lane) + particle_random(seed, 4u)) / f32(job.of_);
+    var share = (f32(job.before + lane) + particle_random(seed, 4u)) / f32(job.of_);
+    // Seconds from its birth to the end of this step.
+    var age = frame.dt * (1.0 - share);
+    if timed {
+        let now = reaches[packed].now - e.delay;
+        let born = job.born + job.every * f32(job.before + lane);
+        seed = helio_pcg(job.number + job.before + lane + who);
+        age = max(now - born, 0.0);
+        share = 1.0;
+        if reaches[packed].jumped == 0u && reaches[packed].dt > 0.0 {
+            share = clamp(1.0 - age / reaches[packed].dt, 0.0, 1.0);
+        }
+    }
     var here = instance_position(instance);
     // Born along the owner's way, so a fast one leaves a line, not clumps. One
     // that follows keeps its place beside the owner for life, so it is born
@@ -639,14 +866,21 @@ fn cs_spawn(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_i
     p.age = 0.0;
     p.lifetime = max(e.lifetime + e.lifetime_variation * particle_spread(seed, 9u), 0.01);
     p.owner = instance.row;
-    p.tag = particle_tag(instance.generation, job.emitter);
+    p.tag = particle_tag(instance.generation, emitter);
     p.seed = seed;
-    // What is left of the step after its birth.
-    let rest = frame.dt * (1.0 - share);
-    let m = step_particle(p, e, rest, instance, job.instance);
-    p.position = m.position;
-    p.velocity = m.velocity;
-    p.age = min(rest, p.lifetime * 0.999);
+    if timed && reaches[packed].jumped != 0u {
+        p = catch_up(p, e, age, instance, packed);
+    } else {
+        // What is left of the step after its birth.
+        var time = frame.time;
+        if timed {
+            time = reaches[packed].now;
+        }
+        let m = step_particle(p, e, age, time, instance, packed);
+        p.position = m.position;
+        p.velocity = m.velocity;
+        p.age = min(age, p.lifetime * 0.999);
+    }
     particles[index] = p;
     live[pool.spawn_live + taken] = index;
 }
