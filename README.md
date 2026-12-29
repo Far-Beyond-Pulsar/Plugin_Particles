@@ -24,7 +24,7 @@ draw phases and api crates.
 | `particles_editor` | `editor/` | The editor of effect files: its document, panel and cook |
 | `particles_plugin` | `.` | The plugin's root crate, the one place it registers everything it contributes (runtime registrations always, the editor's with `editor`); the example effects (`examples_assets/`) |
 | `particles-examples` | `examples/` | The particles plugin's standalone host on Helio: the example effects side by side (`corona_demo`) |
-| `helio-pass-corona` | `feature/` | The particles on the GPU: simulation, collision, light, sorting, the draw and the texture feedback (Corona) |
+| `helio-pass-corona` | `feature/` | The particles on the GPU: simulation, collision, light, sorting, the draw and the texture feedback (Corona). Also the rain and the snow of the weather round the camera (`fall.rs`) |
 
 The root crate (`particles_plugin`, this directory's package) is the one place
 the plugin registers what it contributes: its component classes, every

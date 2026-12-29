@@ -14,12 +14,16 @@
 //!   rows ([`register_columns`], [`emitter_rows`]) and whether live emitters
 //!   keep a realtime viewport drawing ([`watch_particles`],
 //!   [`particles_live`]).
+//! - The rain and the snow of the weather, as the feature draws them
+//!   ([`falling`]).
 //!
 //! This crate registers nothing itself but its type's SceneDB attachments
 //! (GPU mirror and clear, handle ledger): the plugin's root crate
 //! (`particles_plugin`) submits the component class and every registration
 //! above, in one place.
 
+#[cfg(feature = "gpu")]
+pub mod falling;
 #[cfg(feature = "gpu")]
 mod rows;
 #[cfg(feature = "gpu")]

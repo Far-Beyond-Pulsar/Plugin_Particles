@@ -6,8 +6,9 @@
 //!    emitter spawns what its rate, its bursts and its component's scripts
 //!    ask for. A step costs what is alive.
 //! 2. **shade** (`shade.rs`): each live particle in view becomes a sprite
-//!    (size, colour, picture at its age), takes the scene's light, and all of
-//!    them are sorted back to front together.
+//!    (size, colour, picture at its age), and so does the rain and the snow
+//!    round the eye (`fall.rs`); they take the scene's light, and all of them
+//!    are sorted back to front together.
 //! 3. **draw** (`draw.rs`): one indirect draw over the scene colour, soft
 //!    where it meets the scene, seen through the medium in front of it.
 //!
@@ -38,6 +39,8 @@ mod bindings;
 #[cfg(feature = "gpu")]
 mod draw;
 #[cfg(feature = "gpu")]
+pub mod fall;
+#[cfg(feature = "gpu")]
 pub mod feature;
 #[cfg(feature = "gpu")]
 mod feedback;
@@ -66,6 +69,11 @@ pub use settings::{ParticleSettings, PARTICLES};
 pub use sheet::{SHEET_COLUMNS, SHEET_ROWS, SPRITES};
 
 #[cfg(feature = "gpu")]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "gpu")]
+use std::sync::Arc;
+
+#[cfg(feature = "gpu")]
 use helio_core::graph::ports::{Access, Buffer, Io, Opt, Port, PortDecl, Ports, Texture, Value};
 #[cfg(feature = "gpu")]
 use helio_core::render_environment::ENVIRONMENT;
@@ -77,7 +85,7 @@ use helio_core::{
 #[cfg(feature = "gpu")]
 use helio_frame_api::lighting::sky;
 #[cfg(feature = "gpu")]
-use helio_frame_api::{color, gbuffer, media, wind};
+use helio_frame_api::{color, gbuffer, media, shelter, wind};
 #[cfg(feature = "gpu")]
 use helio_mesh_api::{OccluderScene, RayOccluderPorts};
 
@@ -86,7 +94,7 @@ use draw::{DrawInputs, DrawTarget, SpriteDraw};
 #[cfg(feature = "gpu")]
 use feedback::{SharedSprites, PARTICLE_SPRITES};
 #[cfg(feature = "gpu")]
-use shade::{LightFrame, LightInputs, Shading, Shadows};
+use shade::{FallInputs, LightFrame, LightInputs, Shading, Shadows};
 #[cfg(feature = "gpu")]
 use sim::{SimFrame, SimInputs, Simulation};
 
@@ -118,6 +126,9 @@ pub(crate) struct CoronaPorts {
     emitters: Port<Buffer>,
     colliders: Port<Buffer>,
     wind: Port<Buffer>,
+    falling: Opt<Value<fall::Falling>>,
+    shelter: Port<Buffer>,
+    shelter_map: Port<Texture>,
     lights: Port<Buffer>,
     zbins: Opt<Buffer>,
     sky_frame: Opt<Buffer>,
@@ -166,6 +177,9 @@ impl CoronaPorts {
             emitters,
             colliders,
             wind: io.optional(wind::FRAME.name, wind::FRAME),
+            falling: io.payload(fall::FALLING),
+            shelter: io.optional(shelter::FRAME.name, shelter::FRAME),
+            shelter_map: io.optional(shelter::MAP.name, shelter::MAP),
             lights,
             zbins: io.maybe("light_zbin_data", helio_light_api::LIGHT_ZBIN_DATA),
             sky_frame: io.maybe("sky_frame", sky::SKY_FRAME),
@@ -222,6 +236,17 @@ pub struct CoronaPass {
     shared: SharedSprites,
     textures: helio_mats::MaterialStandIn,
     joining: Joining,
+    /// A component is placed.
+    holds: bool,
+    fall: fall::Fall,
+    /// What falls in this frame.
+    falling: Option<fall::FallStep>,
+    /// Whether anything falls, for who makes the frame's shelter.
+    falls: Arc<AtomicBool>,
+    /// Someone makes it.
+    is_sheltered: bool,
+    /// Stands in for the components' rows in a scene without the columns.
+    no_rows: wgpu::Buffer,
     /// Seconds of the frame, and in all.
     dt: f32,
     time: f32,
@@ -241,7 +266,15 @@ pub(crate) struct CoronaBuild {
     /// (`helio_light_api::shadows_traced`).
     pub traced: bool,
     pub settings: ParticleSettings,
+    /// Set in the frames in which something falls from the sky.
+    pub falls: Arc<AtomicBool>,
+    /// Whether someone makes the frame's shelter while it is set.
+    pub is_sheltered: bool,
 }
+
+/// Bytes of the stand-in for the components' rows: one of each at least.
+#[cfg(feature = "gpu")]
+const NO_ROWS_BYTES: u64 = 4096;
 
 #[cfg(feature = "gpu")]
 impl CoronaPass {
@@ -269,6 +302,17 @@ impl CoronaPass {
             shared: SharedSprites::default(),
             textures: helio_mats::MaterialStandIn::new(device, queue),
             joining: Joining::Unasked,
+            holds: false,
+            fall: fall::Fall::default(),
+            falling: None,
+            falls: build.falls,
+            is_sheltered: build.is_sheltered,
+            no_rows: bindings::gpu_buffer(
+                device,
+                "Particles No Rows",
+                NO_ROWS_BYTES,
+                wgpu::BufferUsages::STORAGE,
+            ),
             dt: 0.0,
             time: 0.0,
             origin: glam::DVec3::ZERO,
@@ -276,9 +320,10 @@ impl CoronaPass {
         }
     }
 
-    fn set_capacity(&mut self, device: &wgpu::Device, capacity: u32) {
-        self.simulation.set_capacity(device, capacity);
-        self.shading.set_capacity(device, capacity);
+    /// Room for `pool` particles, and `falling` sprites of what falls.
+    fn set_capacity(&mut self, device: &wgpu::Device, pool: u32, falling: u32) {
+        self.simulation.set_capacity(device, pool);
+        self.shading.set_capacity(device, pool + falling);
     }
 
     /// Records the step, the sprites and their draw.
@@ -293,11 +338,15 @@ impl CoronaPass {
             ..bytemuck::Zeroable::zeroed()
         };
         let mut cmds = ctx.graphics_cmds();
-        ctx.begin_gpu_scope(&mut cmds, "Particles: simulate");
-        self.simulation.step(device, queue, &mut cmds, rows, step);
-        ctx.end_gpu_scope(&mut cmds, "Particles: simulate");
+        if self.holds {
+            ctx.begin_gpu_scope(&mut cmds, "Particles: simulate");
+            self.simulation.step(device, queue, &mut cmds, rows, step);
+            ctx.end_gpu_scope(&mut cmds, "Particles: simulate");
+        }
         self.pending_shift = glam::DVec3::ZERO;
 
+        let shelter = ctx.buffer(self.io.shelter);
+        let shelter_map = ctx.view(self.io.shelter_map);
         let none = &self.shading.none;
         let light_count = ctx.rows(self.io.lights).map_or(0, |handle| {
             (handle.buffer.size() / std::mem::size_of::<helio_light_api::GpuLight>() as u64) as u32
@@ -356,6 +405,12 @@ impl CoronaPass {
             camera,
             rows,
             self.simulation.result(),
+            self.falling.map(|step| FallInputs {
+                step,
+                wind: rows.wind,
+                shelter: &shelter,
+                shelter_map: &shelter_map,
+            }),
             LightInputs {
                 lights: &lights,
                 zbins: &zbins,
@@ -475,26 +530,30 @@ impl RenderPass for CoronaPass {
         ports.publish(self.io.sprites, self.shared.clone());
     }
 
-    /// A member while a component is placed. A pass built while its scene was
+    /// A member while a component is placed or something falls. A pass built while its scene was
     /// already playing (the graph was made again) also joins the first frame
     /// it is asked for: the rows' counts of script bursts are then history,
     /// which it takes note of instead of playing it.
     fn is_member(&mut self, scene: &mut helio_core::SceneContent<'_>) -> bool {
         let holds = scene.holds_rows(CORONA_EMITTERS.name());
+        self.holds = holds;
         let Some(buffers) = scene.scene_buffers() else {
             return holds;
         };
+        let falls = self.settings.falling > 0 && buffers.payload(&fall::FALLING).is_some();
+        self.falls.store(falls, Ordering::Relaxed);
         self.joining = match self.joining {
             Joining::Unasked if buffers.get(CORONA_EMITTERS.key()).is_some() => Joining::First,
             Joining::First => Joining::First,
             _ => Joining::Joined,
         };
-        holds || self.joining == Joining::First
+        holds || falls || self.joining == Joining::First
     }
 
     fn on_leave(&mut self, device: &wgpu::Device) {
         // The pool comes back, empty, when components do.
-        self.set_capacity(device, 1);
+        self.set_capacity(device, 1, 0);
+        self.falling = None;
         self.shared.publish(None);
     }
 
@@ -509,8 +568,23 @@ impl RenderPass for CoronaPass {
     }
 
     fn prepare(&mut self, ctx: &PrepareContext) -> HelioResult<()> {
-        let capacity = self.settings.pool_on(ctx.device);
-        self.set_capacity(ctx.device, capacity);
+        let falling = ctx.try_value(self.io.falling);
+        let eye = glam::Vec4::from(ctx.camera_data.position_near).truncate();
+        self.falling = self.fall.step(
+            falling.as_deref(),
+            ctx.world_origin + eye.as_dvec3(),
+            f64::from(ctx.time_delta),
+            ctx.height,
+            self.settings.falling,
+        );
+        // Each has only the room that it needs.
+        let pool = if self.holds {
+            self.settings.pool_on(ctx.device)
+        } else {
+            1
+        };
+        let room = falling.map_or(0, |_| fall::room(self.settings.falling));
+        self.set_capacity(ctx.device, pool, room);
         // The host-driven frame clock: particles freeze with it.
         self.dt = ctx.time_delta;
         self.time += ctx.time_delta;
@@ -524,14 +598,20 @@ impl RenderPass for CoronaPass {
     // its compute passes.
 
     fn execute(&mut self, ctx: &mut PassContext) -> HelioResult<()> {
-        let (Some(instances), Some(effects), Some(emitters)) = (
-            ctx.rows(self.io.instances).map(|h| h.buffer),
-            ctx.rows(self.io.effects).map(|h| h.buffer),
-            ctx.rows(self.io.emitters).map(|h| h.buffer),
-        ) else {
+        let rows = [self.io.instances, self.io.effects, self.io.emitters]
+            .map(|port| ctx.rows(port).map(|rows| rows.buffer));
+        let has_rows = rows.iter().all(Option::is_some);
+        if self.is_sheltered && !ctx.written(self.io.shelter) {
+            // It joins the frame after this pass did (`shelter::request_while`).
+            self.falling = None;
+        }
+        if !has_rows && self.falling.is_none() {
             self.clear_mask(ctx);
             return Ok(());
-        };
+        }
+        self.holds &= has_rows;
+        let [instances, effects, emitters] =
+            rows.map(|rows| rows.unwrap_or_else(|| self.no_rows.clone()));
         let colliders = ctx.buffer(self.io.colliders);
         let wind = ctx.buffer(self.io.wind);
         let inputs = SimInputs {
@@ -543,7 +623,7 @@ impl RenderPass for CoronaPass {
         };
         let first = self.joining == Joining::First;
         self.joining = Joining::Joined;
-        if first && ctx.frame_num > 0 {
+        if first && has_rows && ctx.frame_num > 0 {
             let mut cmds = ctx.graphics_cmds();
             self.simulation
                 .adopt(ctx.device, ctx.queue, &mut cmds, &inputs);

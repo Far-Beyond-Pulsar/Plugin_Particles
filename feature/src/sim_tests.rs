@@ -8,7 +8,7 @@ use helio_core::cmd::CommandRecorder;
 use helio_frame_api::collision::{shape, PlacedCollider};
 use wgpu::util::DeviceExt;
 
-use crate::shade::{LightFrame, LightInputs, NoLight, Shading, Shadows};
+use crate::shade::{FallInputs, LightFrame, LightInputs, NoLight, Shading, Shadows};
 use crate::sim::{SimFrame, SimInputs, Simulated, Simulation};
 use crate::{
     emitter_flags, emitter_shapes, instance_flags, ParticleEmitterRow, ParticleInstanceRow,
@@ -356,6 +356,111 @@ fn an_effect_plays_the_same_in_any_slots() {
     assert!(alone == beside, "another effect's slots changed this one");
 }
 
+/// The shading in a scene without lights or shadow maps.
+struct Unlit {
+    shading: Shading,
+    none: NoLight,
+    lights: wgpu::Buffer,
+    shadow_matrices: wgpu::Buffer,
+    shadow_atlas: wgpu::TextureView,
+}
+
+impl Unlit {
+    fn new(device: &wgpu::Device, capacity: u32) -> Self {
+        let mut shading = Shading::new(device);
+        shading.set_capacity(device, capacity);
+        // What the graph binds in place of absent lights and shadow maps.
+        let zeros = |label, bytes| {
+            crate::bindings::gpu_buffer(device, label, bytes, wgpu::BufferUsages::STORAGE)
+        };
+        let light = std::mem::size_of::<helio_light_api::GpuLight>() as u64;
+        let shadow_atlas = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("No Shadow Atlas"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+            .create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
+        Self {
+            shading,
+            none: NoLight::new(device),
+            lights: zeros("No Lights", light),
+            shadow_matrices: zeros("No Shadows", 256),
+            shadow_atlas,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        cmds: &mut CommandRecorder<'_>,
+        camera: &wgpu::Buffer,
+        rows: &SimInputs<'_>,
+        particles: Simulated<'_>,
+        fall: Option<FallInputs<'_>>,
+    ) {
+        let none = &self.none;
+        self.shading.record(
+            device,
+            queue,
+            cmds,
+            camera,
+            rows,
+            particles,
+            fall,
+            LightInputs {
+                lights: &self.lights,
+                zbins: &none.zbins,
+                sky_frame: &none.sky_frame,
+                sky_table: &none.sky_table,
+                gi_frame: &none.gi_frame,
+                gi_probes: &none.gi_probes,
+                shadows: Shadows::Maps {
+                    matrices: &self.shadow_matrices,
+                    atlas: &self.shadow_atlas,
+                    static_atlas: &self.shadow_atlas,
+                },
+            },
+            LightFrame::zeroed(),
+            &mut |_, _, _| {},
+        );
+    }
+}
+
+/// A square view of `fov` radians from `eye` toward -Z.
+fn camera_at(device: &wgpu::Device, eye: glam::Vec3, fov: f32) -> wgpu::Buffer {
+    let view = glam::Mat4::from_translation(-eye);
+    let proj = helio_core::depth::perspective(fov, 1.0, 0.1);
+    let camera = helio_core::GpuCameraUniforms {
+        view: view.to_cols_array(),
+        proj: proj.to_cols_array(),
+        view_proj: (proj * view).to_cols_array(),
+        position_near: eye.extend(0.1).to_array(),
+        forward_far: [0.0, 0.0, -1.0, 100.0],
+        ..Zeroable::zeroed()
+    };
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(&[camera; 2]),
+        usage: wgpu::BufferUsages::STORAGE,
+    })
+}
+
 /// The texture feedback draws the particles in view that have an image of the
 /// project's, and no other: not those of the built-in sprites, not those whose
 /// image is still loading (they are not drawn at all).
@@ -366,59 +471,8 @@ fn the_feedback_draws_what_has_an_image() {
     let Some(mut player) = Player::new(&[&[still], &[still], &[still]]) else {
         return;
     };
-    let mut shading = Shading::new(&player.device);
-    shading.set_capacity(&player.device, POOL);
-    let none = NoLight::new(&player.device);
-    // What the graph binds in place of absent lights and shadow maps.
-    let lights = crate::bindings::gpu_buffer(
-        &player.device,
-        "No Lights",
-        std::mem::size_of::<helio_light_api::GpuLight>() as u64,
-        wgpu::BufferUsages::STORAGE,
-    );
-    let shadow_matrices = crate::bindings::gpu_buffer(
-        &player.device,
-        "No Shadows",
-        256,
-        wgpu::BufferUsages::STORAGE,
-    );
-    let shadow_atlas = player
-        .device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some("No Shadow Atlas"),
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        })
-        .create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
-    let view = glam::Mat4::look_at_rh(glam::Vec3::Z * 10.0, glam::Vec3::ZERO, glam::Vec3::Y);
-    let proj = helio_core::depth::perspective(1.0, 1.0, 0.1);
-    let camera = helio_core::GpuCameraUniforms {
-        view: view.to_cols_array(),
-        view_proj: (proj * view).to_cols_array(),
-        position_near: [0.0, 0.0, 10.0, 0.1],
-        forward_far: [0.0, 0.0, -1.0, 100.0],
-        ..Zeroable::zeroed()
-    };
-    let camera = player
-        .device
-        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(&[camera; 2]),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+    let mut unlit = Unlit::new(&player.device, POOL);
+    let camera = camera_at(&player.device, glam::Vec3::Z * 10.0, 1.0);
     let with = |row, count, texture| {
         let mut placed = at(row, [0.0; 3], count);
         placed.textures = [texture; PARTICLE_EFFECT_EMITTERS];
@@ -436,31 +490,10 @@ fn the_feedback_draws_what_has_an_image() {
     player.step_then(
         &placed([40, 25, 10]),
         |device, queue, cmds, rows, particles| {
-            shading.record(
-                device,
-                queue,
-                cmds,
-                &camera,
-                rows,
-                particles,
-                LightInputs {
-                    lights: &lights,
-                    zbins: &none.zbins,
-                    sky_frame: &none.sky_frame,
-                    sky_table: &none.sky_table,
-                    gi_frame: &none.gi_frame,
-                    gi_probes: &none.gi_probes,
-                    shadows: Shadows::Maps {
-                        matrices: &shadow_matrices,
-                        atlas: &shadow_atlas,
-                        static_atlas: &shadow_atlas,
-                    },
-                },
-                LightFrame::zeroed(),
-                &mut |_, _, _| {},
-            );
+            unlit.record(device, queue, cmds, &camera, rows, particles, None);
         },
     );
+    let shading = &unlit.shading;
     assert_eq!(player.alive().len(), 75);
     let seen = player.read(&shading.seen);
     let args = &seen[4..];
@@ -479,6 +512,201 @@ fn the_feedback_draws_what_has_an_image() {
     listed.sort_unstable();
     listed.dedup();
     assert_eq!(listed.len(), 40, "each once");
+}
+
+/// What falls in one frame, seen from 1.7 m over the ground at the origin.
+struct Fallen {
+    position: glam::Vec3,
+    /// Metres across and along, and how much it hides of what is behind it.
+    size: [f32; 2],
+    alpha: f32,
+}
+
+const EYE: glam::Vec3 = glam::Vec3::new(0.0, 1.7, 0.0);
+
+/// `roof` metres over the ground, over all of the world's +X; without one
+/// nobody knows what is over anything.
+fn falls(
+    falling: crate::fall::Falling,
+    roof: Option<f32>,
+    only_splashes: bool,
+) -> Option<Vec<Fallen>> {
+    use helio_frame_api::shelter::{Place, ShelterFrame, FORMAT, SIDE};
+    const MOST: u32 = 98_304;
+    let mut player = Player::new(&[&[still()]])?;
+    let mut unlit = Unlit::new(&player.device, POOL + crate::fall::room(MOST));
+    let camera = camera_at(&player.device, EYE, 1.2);
+    let place = Place::round(EYE.as_dvec3(), glam::DVec3::Y);
+    let (first, ways) = place.columns(glam::DVec3::ZERO);
+    let heights: Vec<f32> = (0..SIDE * SIDE)
+        .map(|i| first + ways[0] * (i % SIDE) as f32 + ways[1] * (i / SIDE) as f32)
+        .map(|column| if column.x > 0.0 { roof.unwrap_or(0.0) } else { 0.0 } - EYE.y)
+        .collect();
+    let map = player.device.create_texture_with_data(
+        &player.queue,
+        &wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: SIDE,
+                height: SIDE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        bytemuck::cast_slice(&heights),
+    );
+    let map = map.create_view(&Default::default());
+    let frame = match roof {
+        Some(_) => place.frame(glam::DVec3::ZERO),
+        None => ShelterFrame::default(),
+    };
+    let init = wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::bytes_of(&frame),
+        usage: wgpu::BufferUsages::UNIFORM,
+    };
+    let shelter = player.device.create_buffer_init(&init);
+    let mut fall = crate::fall::Fall::default();
+    let mut step = fall.step(Some(&falling), EYE.as_dvec3(), 0.01, 1080, MOST)?;
+    if only_splashes {
+        step.groups[0] = 0;
+    }
+    player.step_then(&[], |device, queue, cmds, rows, particles| {
+        let fall = FallInputs {
+            step,
+            wind: rows.wind,
+            shelter: &shelter,
+            shelter_map: &map,
+        };
+        unlit.record(device, queue, cmds, &camera, rows, particles, Some(fall));
+    });
+    let count = player.read(&unlit.shading.seen)[0] as usize;
+    let sprites = player.read(&unlit.shading.sprites().sprites);
+    let words = crate::shade::SPRITE_BYTES as usize / 4;
+    let half = |bits: u32| {
+        let [a, b] = [bits & 0xffff, bits >> 16].map(|bits| half_to_f32(bits as u16));
+        [a, b]
+    };
+    let fallen = sprites.chunks(words).take(count).map(|s| Fallen {
+        position: glam::Vec3::from_array([s[0], s[1], s[2]].map(f32::from_bits)),
+        size: half(s[4]).map(|m| 2.0 * m),
+        alpha: half(s[7])[1],
+    });
+    Some(fallen.collect())
+}
+
+/// A half float that is not below the smallest normal one.
+fn half_to_f32(bits: u16) -> f32 {
+    let (exponent, part) = (i32::from(bits >> 10) & 31, f32::from(bits & 1023));
+    if exponent == 0 {
+        return 0.0;
+    }
+    (1.0 + part / 1024.0) * 2f32.powi(exponent - 15)
+}
+
+fn shower() -> crate::fall::Falling {
+    crate::fall::Falling {
+        up: glam::Vec3::Y,
+        gravity: 9.81,
+        wind: glam::Vec3::ZERO,
+        rain: 10.0,
+        rain_takes: 1.07e-3,
+        snow: 0.0,
+        snow_takes: 0.0,
+        liquid: None,
+    }
+}
+
+/// What the drops within some metres hide is what the rain there does. The
+/// calm between two gusts has three quarters of the mean.
+#[test]
+fn the_drops_in_view_hide_what_the_rain_does() {
+    let Some(drops) = falls(shower(), None, false) else {
+        return;
+    };
+    let (from, to) = (1.0f32, 4.0f32);
+    let hides: f32 = drops
+        .iter()
+        .filter(|drop| (from..to).contains(&drop.position.distance(EYE)))
+        .map(|drop| drop.alpha * drop.size[0] * drop.size[1] * 0.47)
+        .sum();
+    let solid = 4.0 * (0.6f32.sin().powi(2)).asin();
+    let volume = solid * (to.powi(3) - from.powi(3)) / 3.0;
+    let is = 0.75 * 0.5 * shower().rain_takes * volume;
+    assert!((hides / is - 1.0).abs() < 0.15, "{hides} m² of {is}");
+}
+
+/// Over one half of the ground is a roof, 3 m up.
+#[test]
+fn it_rains_on_a_roof_and_not_under_it() {
+    let Some(drops) = falls(shower(), Some(3.0), false) else {
+        return;
+    };
+    let mut open = 0;
+    for Fallen { position: p, .. } in &drops {
+        assert!(p.y > -0.1, "under the ground: {p}");
+        assert!(p.x < 0.01 || p.y > 2.9, "under the roof: {p}");
+        open += usize::from(p.x < 0.0 && p.y < 2.9);
+    }
+    assert!(open > 200, "{open} of {} beside it", drops.len());
+
+    let splashes = falls(shower(), Some(3.0), true).unwrap();
+    assert!(splashes.len() > 100, "{} splashes", splashes.len());
+    for Fallen { position: p, .. } in &splashes {
+        let on = if p.x > 0.0 { 3.0 } else { 0.0 };
+        assert!((p.y - on).abs() < 0.08, "a splash in the air: {p}");
+    }
+}
+
+/// Drops end at the sea, and splash there and not on its ground.
+#[test]
+fn it_rains_on_the_sea_and_not_in_it() {
+    let sea = crate::fall::Falling {
+        liquid: Some(-0.7),
+        ..shower()
+    };
+    let Some(drops) = falls(sea, Some(0.0), false) else {
+        return;
+    };
+    assert!(drops.iter().all(|drop| drop.position.y > 0.9));
+    let splashes = falls(sea, Some(0.0), true).unwrap();
+    assert!(!splashes.is_empty());
+    assert!(splashes.iter().all(|s| (s.position.y - 1.0).abs() < 0.08));
+}
+
+/// Flakes are wider than drops and leave shorter lines.
+#[test]
+fn snow_falls_in_flakes() {
+    let snow = crate::fall::Falling {
+        rain: 0.0,
+        rain_takes: 0.0,
+        snow: 1.0,
+        snow_takes: 2.5e-3,
+        ..shower()
+    };
+    let (Some(drops), Some(flakes)) = (falls(shower(), None, false), falls(snow, None, false))
+    else {
+        return;
+    };
+    let near = |all: &[Fallen]| -> [f32; 2] {
+        let near: Vec<_> = all
+            .iter()
+            .filter(|one| one.position.distance(EYE) < 3.0)
+            .map(|one| one.size)
+            .collect();
+        assert!(near.len() > 20, "{} near", near.len());
+        [0, 1].map(|i| near.iter().map(|size| size[i]).sum::<f32>() / near.len() as f32)
+    };
+    let ([thin, long], [wide, short]) = (near(&drops), near(&flakes));
+    assert!(wide > 1.5 * thin && long > 3.0 * short);
+    assert!(long > 20.0 * thin && short < 6.0 * wide);
 }
 
 /// Timed bursts play at their times, once a run, for as many runs as there

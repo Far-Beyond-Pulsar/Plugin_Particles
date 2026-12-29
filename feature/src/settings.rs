@@ -36,6 +36,22 @@ pub static PARTICLES: Group = Group {
             "Particle steps one frame may spend rebuilding an effect a timeline jumped in. \
              Fewer steps move each particle from its birth more coarsely",
         ),
+        pick(
+            "falling",
+            "Rain and Snow",
+            "Weather",
+            &[
+                choice("0", "Off"),
+                choice("12288", "12k"),
+                choice("24576", "24k"),
+                choice("49152", "48k"),
+                choice("98304", "96k"),
+            ],
+            "49152",
+            "Most drops, and most flakes, that fall round the camera while the weather brings \
+             rain or snow. Only those in view cost anything to light and draw. With fewer, each \
+             stands for more of the rain",
+        ),
     ],
 };
 
@@ -46,6 +62,8 @@ pub struct ParticleSettings {
     pub max_particles: u32,
     /// Particle steps a frame for effects a timeline jumped in.
     pub catch_up_steps: u32,
+    /// Most drops round the eye, and as many flakes.
+    pub falling: u32,
 }
 
 impl Default for ParticleSettings {
@@ -53,6 +71,7 @@ impl Default for ParticleSettings {
         Self {
             max_particles: 1_048_576,
             catch_up_steps: 1_048_576,
+            falling: 49_152,
         }
     }
 }
@@ -70,15 +89,22 @@ impl ParticleSettings {
                 .text("catch_up_steps")
                 .parse()
                 .unwrap_or(Self::default().catch_up_steps),
+            falling: settings
+                .text("falling")
+                .parse()
+                .unwrap_or(Self::default().falling),
         }
     }
 
     /// The pool's size on `device`: the setting, no larger than the sprites a
-    /// storage binding holds (the largest of a particle's rows).
+    /// storage binding holds (the largest of a particle's rows) beside those of
+    /// what falls.
     pub fn pool_on(&self, device: &wgpu::Device) -> u32 {
         let limits = device.limits();
         let binding = u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size);
-        u64::from(self.max_particles).clamp(1, binding / crate::shade::SPRITE_BYTES) as u32
+        let room =
+            binding / crate::shade::SPRITE_BYTES - u64::from(crate::fall::room(self.falling));
+        u64::from(self.max_particles).clamp(1, room) as u32
     }
 }
 
@@ -101,7 +127,8 @@ mod tests {
             panic!("a choice");
         };
         for option in options {
-            let settings = PARTICLES.resolve(|_| Some(Value::Text(option.value.into())));
+            let settings = PARTICLES
+                .resolve(|key| (key == "max_particles").then(|| Value::Text(option.value.into())));
             let pool = ParticleSettings::from_settings(&settings).max_particles;
             assert_eq!(pool.to_string(), option.value);
         }
