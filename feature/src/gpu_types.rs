@@ -109,6 +109,9 @@ pub struct ParticleEmitterRow {
     pub color_keys: u32,
     pub frame_count: u32,
 
+    pub wind: f32,
+    pub _pad: [f32; 3],
+
     pub bursts: [[f32; 4]; EMITTER_BURSTS],
     pub size_curve: [[f32; 4]; EMITTER_KEYS / 2],
     pub color_times: [[f32; 4]; EMITTER_KEYS / 4],

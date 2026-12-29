@@ -2,7 +2,7 @@
 //! feedback pass.
 
 use helio_feature_api::{pass_node, Feature, FeatureRegistrar};
-use helio_frame_api::{color, FrameNode, Phase, Slot};
+use helio_frame_api::{color, wind, FrameNode, Phase, Slot};
 
 use crate::feedback::FeedbackPorts;
 use crate::{CoronaBuild, CoronaPass, CoronaPorts, ParticleFeedbackPass};
@@ -28,6 +28,7 @@ impl Feature for CoronaFeature {
                 "Passes: Post",
                 "Simulates every particle effect of the scene on the GPU and draws it: lit, sorted back to front, soft where it meets the scene and seen through the fog in front of it.",
                 |build| {
+                    wind::request(build)?;
                     let env = &mut *build.env;
                     let setup = CoronaBuild {
                         format: env.scene_format(),

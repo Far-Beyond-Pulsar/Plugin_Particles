@@ -77,7 +77,7 @@ use helio_core::{
 #[cfg(feature = "gpu")]
 use helio_frame_api::lighting::sky;
 #[cfg(feature = "gpu")]
-use helio_frame_api::{color, gbuffer, media};
+use helio_frame_api::{color, gbuffer, media, wind};
 #[cfg(feature = "gpu")]
 use helio_mesh_api::{OccluderScene, RayOccluderPorts};
 
@@ -117,6 +117,7 @@ pub(crate) struct CoronaPorts {
     effects: Port<Buffer>,
     emitters: Port<Buffer>,
     colliders: Port<Buffer>,
+    wind: Port<Buffer>,
     lights: Port<Buffer>,
     zbins: Opt<Buffer>,
     sky_frame: Opt<Buffer>,
@@ -164,6 +165,7 @@ impl CoronaPorts {
             effects,
             emitters,
             colliders,
+            wind: io.optional(wind::FRAME.name, wind::FRAME),
             lights,
             zbins: io.maybe("light_zbin_data", helio_light_api::LIGHT_ZBIN_DATA),
             sky_frame: io.maybe("sky_frame", sky::SKY_FRAME),
@@ -530,11 +532,13 @@ impl RenderPass for CoronaPass {
             return Ok(());
         };
         let colliders = ctx.buffer(self.io.colliders);
+        let wind = ctx.buffer(self.io.wind);
         let inputs = SimInputs {
             instances: &instances,
             effects: &effects,
             emitters: &emitters,
             colliders: &colliders,
+            wind: &wind,
         };
         let first = self.joining == Joining::First;
         self.joining = Joining::Joined;
