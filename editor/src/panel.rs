@@ -48,6 +48,7 @@ fn reads(emitter: &ParticleEmitter, name: &str) -> bool {
         "extents" => emitter.shape == Box,
         "angle" => emitter.shape == Cone,
         "thickness" => emitter.shape == Ring,
+        "wind" => emitter.drag > 0.0,
         "turbulence_size" | "turbulence_speed" => emitter.turbulence > 0.0,
         "collision_radius" | "bounce" | "friction" | "collision_loss" => emitter.collide,
         "sprite" => emitter.texture.is_empty(),

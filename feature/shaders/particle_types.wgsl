@@ -125,6 +125,12 @@ struct ParticleEmitter {
     color_keys: u32,
     frame_count: u32,
 
+    // How much of the frame's wind the air has that slows them.
+    wind: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
+
     // x seconds into the emitter's run, y particles, z their spread.
     bursts: array<vec4<f32>, 4>,
     // Pairs (share of life, value), two a vector.

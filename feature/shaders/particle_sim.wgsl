@@ -1,6 +1,7 @@
 //!use helio_prelude
 //!use particle_types
 //!use frame_collision
+//!use frame_wind
 
 // The particles' simulation, one step a frame, all on the GPU. Every emitter
 // shares one pool of particles: a list of the free ones and a list of the
@@ -104,6 +105,7 @@ struct Reach {
 @group(0) @binding(12) var<storage, read_write> jobs: array<Job>;
 @group(0) @binding(13) var<storage, read> colliders: array<PlacedCollider>;
 @group(0) @binding(14) var<storage, read_write> reaches: array<Reach>;
+@group(0) @binding(15) var<uniform> frame_wind: FrameWind;
 
 // The dispatch of one 64-wide workgroup per 64 of `count`.
 fn groups_of(count: u32) -> u32 {
@@ -245,7 +247,8 @@ fn reach_for(instance: ParticleInstance, link: Link, packed: u32, placed_before:
             + abs(e.velocity.w) + abs(e.velocity_variation.w));
         margin = max(margin, collider_radius(e, instance.size_scale));
         // The swirl is at most twice and a half its root mean square.
-        push = max(push, length(e.acceleration.xyz) + e.turbulence * 2.5);
+        let wind = length(frame_wind.velocity) * (1.0 + frame_wind.gusts) * e.wind;
+        push = max(push, length(e.acceleration.xyz) + e.turbulence * 2.5 + e.acceleration.w * wind);
     }
     lo = min(lo, min(here, from_) - born);
     hi = max(hi, max(here, from_) + born);
@@ -397,7 +400,12 @@ fn step_particle(p: Particle, e: ParticleEmitter, dt: f32, instance: ParticleIns
         m.velocity += swirl(p.position * (6.2831853 / max(e.turbulence_size, 1e-3)), frame.time * e.turbulence_speed)
             * (e.turbulence * dt);
     }
-    m.velocity *= exp(-e.acceleration.w * dt);
+    if e.acceleration.w > 0.0 {
+        // The air slows it to its own speed.
+        var air = vec3<f32>(0.0);
+        if e.wind > 0.0 { air = wind_at(frame_wind, p.position) * e.wind; }
+        m.velocity = air + (m.velocity - air) * exp(-e.acceleration.w * dt);
+    }
     m.position += m.velocity * dt;
     if (e.flags & EMITTER_COLLIDES) != 0u {
         m = collide(p.position, m, e, collider_radius(e, instance.size_scale), packed);

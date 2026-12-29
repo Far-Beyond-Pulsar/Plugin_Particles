@@ -103,6 +103,10 @@ pub struct ParticleEmitterComponent {
     /// How fast the air slows them (share of the speed per second).
     #[property(min = 0.0, max = 100.0, step = 0.1, category = "Motion")]
     pub drag: f32,
+    /// How much of the level's wind the air that slows them has: 1 in the
+    /// open, 0 indoors. Without drag no wind moves them.
+    #[property(min = 0.0, max = 2.0, step = 0.05, category = "Motion")]
+    pub wind: f32,
     /// How hard swirling air pushes them (m/s²).
     #[property(min = 0.0, max = 1000.0, step = 0.1, category = "Motion")]
     pub turbulence: f32,
@@ -220,6 +224,7 @@ impl Default for ParticleEmitterComponent {
             outward_speed: 0.0,
             gravity: 0.0,
             drag: 0.0,
+            wind: 1.0,
             turbulence: 0.0,
             turbulence_size: 2.0,
             follow_owner: false,
@@ -274,6 +279,7 @@ impl ParticleEmitterComponent {
             outward: self.outward_speed,
             acceleration: [0.0, self.gravity, 0.0],
             drag: self.drag,
+            wind: self.wind,
             turbulence: self.turbulence,
             turbulence_size: self.turbulence_size,
             follow_owner: self.follow_owner,

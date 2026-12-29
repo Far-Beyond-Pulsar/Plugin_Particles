@@ -44,6 +44,8 @@ pub(crate) struct SimInputs<'a> {
     pub effects: &'a wgpu::Buffer,
     pub emitters: &'a wgpu::Buffer,
     pub colliders: &'a wgpu::Buffer,
+    /// The frame's (`helio_frame_api::wind`); zeros: still air.
+    pub wind: &'a wgpu::Buffer,
 }
 
 /// The buffers sized by the pool.
@@ -129,10 +131,11 @@ pub(crate) struct Simulated<'a> {
 }
 
 impl Simulation {
-    pub(crate) fn snippets() -> [helio_core::shader::ShaderSnippet; 2] {
+    pub(crate) fn snippets() -> [helio_core::shader::ShaderSnippet; 3] {
         [
             crate::PARTICLE_TYPES_SNIPPET,
             helio_frame_api::collision::SNIPPET,
+            helio_frame_api::wind::SNIPPET,
         ]
     }
 
@@ -160,6 +163,7 @@ impl Simulation {
             write,
             read,
             write,
+            uniform(),
         ]
         .map(|ty| (ShaderStages::COMPUTE, ty));
         let layout = layout(device, "Particle Simulation", &types);
@@ -290,6 +294,7 @@ impl Simulation {
                     (&self.particles.jobs).into(),
                     inputs.colliders.into(),
                     (&self.reaches).into(),
+                    inputs.wind.into(),
                 ],
             )
             .clone()

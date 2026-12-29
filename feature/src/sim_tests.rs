@@ -17,6 +17,7 @@ use crate::{
 
 const DT: f32 = 1.0 / 60.0;
 const POOL: u32 = 4096;
+const WIND_WORDS: usize = helio_frame_api::wind::FRAME_BYTES as usize / 4;
 
 /// WGSL `Particle`.
 #[repr(C)]
@@ -44,6 +45,8 @@ struct Player {
     emitters: Vec<ParticleEmitterRow>,
     colliders: Vec<PlacedCollider>,
     origin_shift: [f32; 3],
+    /// A `FrameWind`.
+    wind: [f32; WIND_WORDS],
     /// Let go after the device.
     _serial: MutexGuard<'static, ()>,
 }
@@ -78,6 +81,7 @@ impl Player {
             emitters,
             colliders: vec![PlacedCollider::zeroed()],
             origin_shift: [0.0; 3],
+            wind: [0.0; WIND_WORDS],
             _serial: serial,
         })
     }
@@ -104,7 +108,7 @@ impl Player {
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: None,
                     contents: bytes,
-                    usage: wgpu::BufferUsages::STORAGE,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::UNIFORM,
                 })
         };
         let mut rows = vec![ParticleInstanceRow::zeroed(); MAX_PARTICLE_INSTANCES as usize];
@@ -113,11 +117,13 @@ impl Player {
         let effects = buffer(bytemuck::cast_slice(&self.effects));
         let emitters = buffer(bytemuck::cast_slice(&self.emitters));
         let colliders = buffer(bytemuck::cast_slice(&self.colliders));
+        let wind = buffer(bytemuck::cast_slice(&self.wind));
         let inputs = SimInputs {
             instances: &instances,
             effects: &effects,
             emitters: &emitters,
             colliders: &colliders,
+            wind: &wind,
         };
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let mut cmds = CommandRecorder::from_encoder(&mut encoder);
@@ -573,6 +579,49 @@ fn particles_fall_toward_the_ground_they_are_over() {
         // Ten up and half of 9.8 down, less what the air takes.
         let height = position.dot(up);
         assert!((4.0..5.5).contains(&height), "{up}: {height} m up");
+    }
+}
+
+/// The air takes along what it slows, as far as the emitter is open to the
+/// wind; what it does not slow flies on.
+#[test]
+fn the_wind_takes_along_what_the_air_slows() {
+    let slowed = |drag: f32, wind: f32| {
+        let mut e = still();
+        e.velocity = [0.0, 0.0, 4.0, 0.0];
+        e.acceleration[3] = drag;
+        e.wind = wind;
+        e
+    };
+    let emitters = [
+        slowed(2.0, 1.0),
+        slowed(2.0, 0.5),
+        slowed(2.0, 0.0),
+        slowed(0.0, 1.0),
+    ];
+    let Some(mut player) = Player::new(&emitters.each_ref().map(std::slice::from_ref)) else {
+        return;
+    };
+    player.wind[0] = 6.0;
+    let rows: Vec<_> = (0..4).map(|row| at(row, [0.0; 3], 1)).collect();
+    for _ in 0..60 {
+        player.step(&rows);
+    }
+    let left = |age: f32, drag: f32| (-drag * age).exp();
+    for (row, (drag, wind)) in [(2.0, 6.0), (2.0, 3.0), (2.0, 0.0), (0.0, 6.0)]
+        .into_iter()
+        .enumerate()
+    {
+        let alive = player.alive();
+        let p = alive
+            .iter()
+            .find(|p| p.owner == row as u32)
+            .expect("it flies");
+        // It is slowed from the step it is born in, so a step more or less.
+        let kept = left(p.age, drag);
+        let close = |is: f32, should: f32| (is - should).abs() < 6.0 * drag * DT + 1e-3;
+        assert!(close(p.velocity[0], wind * (1.0 - kept)), "{row}: {p:?}");
+        assert!(close(p.velocity[2], 4.0 * kept), "{row}: {p:?}");
     }
 }
 
