@@ -11,7 +11,6 @@ use std::sync::Arc;
 use engine_backend::scene::level_streaming::sources::streaming_sources;
 use glam::DVec3;
 use helio_pass_corona::fall::Falling;
-use pulsar_air::weather::Weather;
 use pulsar_gravity::Gravity;
 use pulsar_liquids::Liquids;
 use pulsar_scenedb::World;
@@ -21,11 +20,7 @@ const NOTHING: f32 = 1.0e-5;
 
 /// What falls at `eye`. None in dry weather, and under water.
 pub fn falling_at(world: &World, eye: DVec3) -> Option<Falling> {
-    // Clouds without simulated weather give rain as well, and no more than that.
-    let weather = pulsar_air::weather::at(world, eye).unwrap_or_else(|| Weather {
-        rain: pulsar_air::clouds::rain(world, eye) as f32,
-        ..Weather::default()
-    });
+    let weather = pulsar_air::weather::or_clouds(world, eye);
     let (rain_takes, snow_takes) = (weather.rain_takes(), weather.snow_takes());
     if rain_takes + snow_takes < NOTHING {
         return None;
