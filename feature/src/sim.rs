@@ -128,6 +128,8 @@ pub(crate) struct Simulated<'a> {
     pub particles: &'a wgpu::Buffer,
     pub live: &'a wgpu::Buffer,
     pub args: &'a wgpu::Buffer,
+    /// The pool is new and no step was taken since: there are none.
+    pub is_empty: bool,
 }
 
 impl Simulation {
@@ -397,6 +399,7 @@ impl Simulation {
             particles: &self.particles.particles,
             live: &self.particles.live[turn],
             args: &self.args,
+            is_empty: self.empty,
         }
     }
 }

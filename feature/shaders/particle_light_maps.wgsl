@@ -8,7 +8,7 @@
 @group(0) @binding(13) var shadow_samp: sampler_comparison;
 
 // How much of `light` reaches mid-air at `p`: its shadow maps once, a little
-// toward the light (the texels and the floor neural fog's march takes too).
+// toward the light (the texels and the floor are those of a froxel).
 fn reaches(light: GpuLight, arrival: LightIncidence, p: vec3<f32>, eye: vec3<f32>, width: f32) -> vec3<f32> {
     // The stand-in: no shadow maps this frame.
     if textureDimensions(shadow_atlas).x <= 1u { return vec3<f32>(1.0); }

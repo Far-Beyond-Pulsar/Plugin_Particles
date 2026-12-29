@@ -37,6 +37,23 @@ pub(crate) struct LightFrame {
     pub has_probes: u32,
 }
 
+/// The shading's snippets.
+pub(crate) const SHADE_SNIPPETS: [helio_core::shader::ShaderSnippet; 4] = [
+    crate::PARTICLE_TYPES_SNIPPET,
+    helio_frame_api::wind::SNIPPET,
+    helio_frame_api::shelter::SNIPPET,
+    helio_core::wgsl_snippet!("//!use particle_fall", "../shaders/particle_fall.wgsl"),
+];
+
+/// What falls in a frame ([`crate::fall`]), and what it is blown and stopped
+/// by.
+pub(crate) struct FallInputs<'a> {
+    pub step: crate::fall::FallStep,
+    pub wind: &'a wgpu::Buffer,
+    pub shelter: &'a wgpu::Buffer,
+    pub shelter_map: &'a wgpu::TextureView,
+}
+
 /// Begins (`true`) or ends a named GPU timing scope, outside any pass.
 pub(crate) type Scope<'a> = dyn FnMut(&mut CommandRecorder<'_>, &'static str, bool) + 'a;
 
@@ -139,6 +156,11 @@ pub(crate) struct Shading {
     begin: wgpu::ComputePipeline,
     shade: wgpu::ComputePipeline,
     finish: wgpu::ComputePipeline,
+    fall_layout: wgpu::BindGroupLayout,
+    /// `cs_fall` and `cs_splash`.
+    fall: [wgpu::ComputePipeline; 2],
+    fall_group: Group,
+    fall_frame: wgpu::Buffer,
     light_layout: wgpu::BindGroupLayout,
     light: wgpu::ComputePipeline,
     sort: RadixSort,
@@ -229,7 +251,7 @@ impl Shading {
             device,
             "Particle Shading",
             helio_core::include_wgsl!("../shaders/particle_shade.wgsl"),
-            &[crate::PARTICLE_TYPES_SNIPPET],
+            &SHADE_SNIPPETS,
         );
         let [begin, shade, finish] = kernels(
             device,
@@ -237,6 +259,22 @@ impl Shading {
             &[&shade_layout],
             &module,
             ["cs_shade_begin", "cs_shade", "cs_shade_args"],
+        );
+        let heights = texture(
+            wgpu::TextureSampleType::Float { filterable: false },
+            wgpu::TextureViewDimension::D2,
+        );
+        let fall_layout = layout(
+            device,
+            "Particle Fall",
+            &[uniform(), uniform(), uniform(), heights].map(compute),
+        );
+        let fall = kernels(
+            device,
+            "Particles",
+            &[&shade_layout, &fall_layout],
+            &module,
+            ["cs_fall", "cs_splash"],
         );
         let depth_array = texture(
             wgpu::TextureSampleType::Depth,
@@ -290,6 +328,15 @@ impl Shading {
             begin,
             shade,
             finish,
+            fall_layout,
+            fall,
+            fall_group: Group::default(),
+            fall_frame: gpu_buffer(
+                device,
+                "Particles Fall",
+                std::mem::size_of::<crate::fall::FallFrame>() as u64,
+                BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            ),
             light_layout,
             light,
             sort,
@@ -338,7 +385,8 @@ impl Shading {
         }
     }
 
-    /// Shades the live particles, and lights and orders those in view.
+    /// Shades the live particles and what falls, and lights and orders those in
+    /// view.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn record(
         &mut self,
@@ -348,6 +396,7 @@ impl Shading {
         camera: &wgpu::Buffer,
         rows: &SimInputs<'_>,
         particles: Simulated<'_>,
+        fall: Option<FallInputs<'_>>,
         lights: LightInputs<'_>,
         light_frame: LightFrame,
         scope: &mut Scope<'_>,
@@ -384,8 +433,30 @@ impl Shading {
             pass.set_bind_group(0, group, &[]);
             pass.set_pipeline(&self.begin);
             pass.dispatch_workgroups(1, 1, 1);
-            pass.set_pipeline(&self.shade);
-            pass.dispatch_workgroups_indirect(particles.args, LIVE_ARGS_AT);
+            if !particles.is_empty {
+                pass.set_pipeline(&self.shade);
+                pass.dispatch_workgroups_indirect(particles.args, LIVE_ARGS_AT);
+            }
+            if let Some(fall) = fall {
+                let frame = bytemuck::bytes_of(&fall.step.frame);
+                queue.write_buffer(&self.fall_frame, 0, frame);
+                let group = self.fall_group.of(
+                    device,
+                    "Particle Fall",
+                    &self.fall_layout,
+                    &[
+                        Bound::from(&self.fall_frame),
+                        fall.wind.into(),
+                        fall.shelter.into(),
+                        fall.shelter_map.into(),
+                    ],
+                );
+                pass.set_bind_group(1, group, &[]);
+                for (kernel, groups) in self.fall.iter().zip(fall.step.groups) {
+                    pass.set_pipeline(kernel);
+                    pass.dispatch_workgroups(groups, 1, 1);
+                }
+            }
             pass.set_pipeline(&self.finish);
             pass.dispatch_workgroups(1, 1, 1);
         }

@@ -14,6 +14,9 @@ default = ["gpu"]
 # The rendering half: the rows, the passes and their settings. A dedicated
 # server builds the components without it.
 gpu = [
+    "dep:engine_backend",
+    "dep:pulsar_air",
+    "dep:pulsar_liquids",
     "dep:wgpu",
     "dep:helio-feature-api",
     "dep:helio-scene-join",
@@ -34,6 +37,11 @@ pulsar_world_registry = { workspace = true }
 pulsar_scene_model = { workspace = true }
 # Which way is up at an emitter.
 pulsar_gravity = { workspace = true }
+# The rain and the snow: where one looks from, the weather there, and the water
+# that they fall into.
+engine_backend = { path = "../../../../crates/core/engine_backend", default-features = false, optional = true }
+pulsar_air = { workspace = true, optional = true }
+pulsar_liquids = { workspace = true, optional = true }
 glam = { workspace = true }
 helio_component = { workspace = true }
 # Effect files: read through the project's file system.

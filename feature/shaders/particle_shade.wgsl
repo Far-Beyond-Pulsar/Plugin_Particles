@@ -1,5 +1,8 @@
 //!use helio_prelude
 //!use particle_types
+//!use frame_wind
+//!use frame_shelter
+//!use particle_fall
 
 // The live particles as sprites ready to draw: each one's size, colour and
 // picture at its age, those the view does not see left out, with the key that
@@ -87,6 +90,19 @@ fn in_view(center: vec3<f32>, radius: f32) -> bool {
     return dot(center - cameras[0].position_near.xyz, normalize(cameras[0].forward_far.xyz)) > -radius;
 }
 
+// Adds a sprite that is in view.
+fn add_sprite(s: ParticleSprite) {
+    let slot = atomicAdd(&seen.count, 1u);
+    sprites[slot] = s;
+    if s.texture != NO_TEXTURE {
+        textured[atomicAdd(&seen.textured_count, 1u)] = slot;
+    }
+    // Farthest first: positive floats order as their bits do.
+    let depth = max(dot(s.position - cameras[0].position_near.xyz, normalize(cameras[0].forward_far.xyz)), 0.0);
+    keys[slot] = 0xffffffffu - bitcast<u32>(depth);
+    order[slot] = slot;
+}
+
 @compute @workgroup_size(64)
 fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= pool_counts[POOL_LIVE_WORD] { return; }
@@ -123,7 +139,6 @@ fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
         next = min(frame + 1u, frames - 1u);
     }
 
-    let slot = atomicAdd(&seen.count, 1u);
     var s: ParticleSprite;
     s.position = p.position;
     s.rotation = e.rotation + e.rotation_variation * particle_spread(p.seed, 22u)
@@ -141,18 +156,7 @@ fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
     s.sheet = columns | (rows << 8u) | (u32(fract(time) * 255.0 + 0.5) << 16u)
         | (u32(clamp(e.additive, 0.0, 1.0) * 255.0 + 0.5) << 24u);
     s.soft_lit = pack2x16float(vec2<f32>(max(e.softness, 0.0), clamp(e.lighting, 0.0, 1.0)));
-    s.light_rg = 0u;
-    s.light_ba = 0u;
-    s.light_axis = 0u;
-    sprites[slot] = s;
-    if s.texture != NO_TEXTURE {
-        textured[atomicAdd(&seen.textured_count, 1u)] = slot;
-    }
-
-    // Farthest first: positive floats order as their bits do.
-    let depth = max(dot(p.position - cameras[0].position_near.xyz, normalize(cameras[0].forward_far.xyz)), 0.0);
-    keys[slot] = 0xffffffffu - bitcast<u32>(depth);
-    order[slot] = slot;
+    add_sprite(s);
 }
 
 @compute @workgroup_size(1)

@@ -50,8 +50,8 @@ fn the_shading_and_lighting_validate() {
     validate(
         "particle_shade",
         include_str!("../shaders/particle_shade.wgsl"),
-        &[crate::PARTICLE_TYPES_SNIPPET],
-        &["cs_shade"],
+        &crate::shade::SHADE_SNIPPETS,
+        &["cs_shade", "cs_fall", "cs_splash"],
     );
     validate(
         "particle_light",
