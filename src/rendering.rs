@@ -7,6 +7,7 @@ use helio_component::asset_component::{
     AssetCompose, AssetLoaderRegistration, AssetReloadRegistration,
 };
 use particles_component::effect;
+use pulsar_world_registry::ScenePayloadRegistration;
 use ui_types_common::AssetKind;
 
 /// The effect files' kind for hot reload.
@@ -56,6 +57,14 @@ pub(crate) fn build(p: &mut pulsar_plugins::PluginBuilder) {
         origin: p.origin(),
         features: particles_component::render_features,
         configure: configure_renderer,
+    });
+
+    // The rain and the snow of the weather.
+    p.add(ScenePayloadRegistration {
+        origin: p.origin(),
+        key: helio_pass_corona::fall::FALLING.key(),
+        publish: particles_component::falling::publish_falling,
+        settling: |_| false,
     });
 
     // The project's `particles` settings group.

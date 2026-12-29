@@ -1,8 +1,11 @@
 //! The particles as a feature: one drawer over the lit scene, and its texture
 //! feedback pass.
 
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
 use helio_feature_api::{pass_node, Feature, FeatureRegistrar};
-use helio_frame_api::{color, wind, FrameNode, Phase, Slot};
+use helio_frame_api::{color, shelter, wind, FrameNode, Phase, Slot};
 
 use crate::feedback::FeedbackPorts;
 use crate::{CoronaBuild, CoronaPass, CoronaPorts, ParticleFeedbackPass};
@@ -26,9 +29,12 @@ impl Feature for CoronaFeature {
                 "corona",
                 "Particles",
                 "Passes: Post",
-                "Simulates every particle effect of the scene on the GPU and draws it: lit, sorted back to front, soft where it meets the scene and seen through the fog in front of it.",
+                "Simulates every particle effect of the scene on the GPU and draws it, with the rain and the snow of the weather: lit, sorted back to front, soft where it meets the scene and seen through the fog in front of it.",
                 |build| {
                     wind::request(build)?;
+                    // What stops the rain is asked only while some falls.
+                    let falls = Arc::new(AtomicBool::new(false));
+                    let is_sheltered = shelter::request_while(build, falls.clone())?;
                     let env = &mut *build.env;
                     let setup = CoronaBuild {
                         format: env.scene_format(),
@@ -38,6 +44,8 @@ impl Feature for CoronaFeature {
                             .setting::<crate::ParticleSettings>()
                             .copied()
                             .unwrap_or_default(),
+                        falls,
+                        is_sheltered,
                     };
                     let pass = CoronaPass::new(env.device, env.queue, setup);
                     build.graph.add_pass(Box::new(pass));
