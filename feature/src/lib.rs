@@ -289,6 +289,7 @@ impl CoronaPass {
             dt: self.dt,
             origin_shift: self.pending_shift.as_vec3().to_array(),
             time: self.time,
+            catch_up: self.settings.catch_up_steps,
             ..bytemuck::Zeroable::zeroed()
         };
         let mut cmds = ctx.graphics_cmds();

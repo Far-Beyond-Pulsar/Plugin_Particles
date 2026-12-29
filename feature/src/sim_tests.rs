@@ -47,6 +47,8 @@ struct Player {
     origin_shift: [f32; 3],
     /// A `FrameWind`.
     wind: [f32; WIND_WORDS],
+    /// Particle steps a jump may take.
+    catch_up: u32,
     /// Let go after the device.
     _serial: MutexGuard<'static, ()>,
 }
@@ -82,6 +84,7 @@ impl Player {
             colliders: vec![PlacedCollider::zeroed()],
             origin_shift: [0.0; 3],
             wind: [0.0; WIND_WORDS],
+            catch_up: 1 << 20,
             _serial: serial,
         })
     }
@@ -135,6 +138,7 @@ impl Player {
             SimFrame {
                 dt: DT,
                 origin_shift: self.origin_shift,
+                catch_up: self.catch_up,
                 ..Zeroable::zeroed()
             },
         );
@@ -749,4 +753,140 @@ fn a_fast_owners_followers_are_born_at_it() {
         (0.0..1.0).contains(&lo) && hi > 9.0 && hi <= 10.0,
         "along the way: {lo} to {hi}"
     );
+}
+
+/// The component at row 0 as a timeline has it, at `time`.
+fn timed(time: f32, stop: f32) -> ParticleInstanceRow {
+    ParticleInstanceRow {
+        flags: instance_flags::LIVE | instance_flags::SPAWNING | instance_flags::TIMED,
+        play: [time, stop, 0.0, 0.0],
+        ..at(0, [0.0; 3], 0)
+    }
+}
+
+/// Two seconds of life going up at a metre a second, 30 a second, and a burst
+/// of 16 half a second in.
+fn rising() -> ParticleEmitterRow {
+    let mut row = still();
+    row.rate = 30.0;
+    row.lifetime = 2.0;
+    row.velocity = [0.0, 1.0, 0.0, 0.0];
+    row.set_bursts([(0.5, 16.0, 0.0)]);
+    row
+}
+
+/// The particles still within their life, by their randomness: it, age and
+/// height.
+fn shown(player: &Player) -> Vec<(u32, f32, f32)> {
+    let mut shown: Vec<_> = player
+        .alive()
+        .iter()
+        .filter(|p| p.age < p.lifetime)
+        .map(|p| (p.seed, p.age, p.position[1]))
+        .collect();
+    shown.sort_by_key(|p| p.0);
+    shown
+}
+
+fn same_particles(a: &[(u32, f32, f32)], b: &[(u32, f32, f32)]) {
+    assert_eq!(a.len(), b.len(), "as many");
+    for (a, b) in a.iter().zip(b) {
+        assert_eq!(a.0, b.0, "the same ones");
+        assert!((a.1 - b.1).abs() < 1e-3, "age {} and {}", a.1, b.1);
+        assert!((a.2 - b.2).abs() < 1e-3, "height {} and {}", a.2, b.2);
+    }
+}
+
+/// What a timed component shows at a time is the same whether it played
+/// there, jumped there or came back to it, and each particle's age is the time
+/// since its moment of birth.
+#[test]
+fn a_timed_effect_is_a_function_of_its_time() {
+    let Some(mut player) = Player::new(&[&[rising()]]) else {
+        return;
+    };
+    // Played there, a sixtieth of a second at a time.
+    for step in 0..=180 {
+        player.step(&[timed(step as f32 / 60.0, crate::NO_STOP)]);
+    }
+    let played = shown(&player);
+    // The last two seconds of 30 a second; the burst has died.
+    assert!((59..=61).contains(&played.len()), "{}", played.len());
+    assert!(
+        played.iter().all(|p| (p.1 - p.2).abs() < 1e-3),
+        "a metre a second of age"
+    );
+
+    player.step(&[timed(10.0, crate::NO_STOP)]);
+    player.step(&[timed(3.0, crate::NO_STOP)]);
+    same_particles(&played, &shown(&player));
+    player.step(&[timed(3.0, crate::NO_STOP)]);
+    same_particles(&played, &shown(&player));
+
+    // Back to where the burst lives.
+    player.step(&[timed(1.0, crate::NO_STOP)]);
+    let early = shown(&player);
+    assert!((45..=47).contains(&early.len()), "{}", early.len());
+    let of_the_burst = early.iter().filter(|p| (p.1 - 0.5).abs() < 1e-3).count();
+    assert!((16..=17).contains(&of_the_burst), "{of_the_burst}");
+
+    player.step(&[timed(-1.0, crate::NO_STOP)]);
+    assert!(shown(&player).is_empty(), "before its start");
+    player.step(&[timed(0.0, crate::NO_STOP)]);
+    assert!(shown(&player).is_empty());
+}
+
+/// Nothing is born from the stop on, a hidden one comes back as it was, and a
+/// component let go of spawns on its own clock again.
+#[test]
+fn a_timed_effect_stops_hides_and_is_let_go() {
+    let Some(mut player) = Player::new(&[&[rising()]]) else {
+        return;
+    };
+    player.step(&[timed(2.0, 1.0)]);
+    let stopped = shown(&player);
+    // A second of 30, and the burst, from a jump straight past the stop.
+    assert!((45..=47).contains(&stopped.len()), "{}", stopped.len());
+    assert!(stopped.iter().all(|p| p.1 >= 1.0 - 1e-3));
+    player.step(&[timed(2.1, 1.0)]);
+    assert!(shown(&player).len() < stopped.len() + 1, "no more are born");
+
+    let hidden = ParticleInstanceRow {
+        hidden: 1,
+        ..timed(2.0, 1.0)
+    };
+    player.step(&[hidden]);
+    assert!(player.alive().is_empty());
+    player.step(&[timed(2.0, 1.0)]);
+    same_particles(&stopped, &shown(&player));
+
+    // The stop taken away, at the same time: what it cut off is back.
+    player.step(&[timed(2.0, crate::NO_STOP)]);
+    assert!(shown(&player).len() > stopped.len());
+
+    let before = player.alive().len();
+    for _ in 0..30 {
+        player.step(&[at(0, [0.0; 3], 0)]);
+    }
+    let after = player.alive();
+    assert!(
+        after.iter().any(|p| p.age < 0.1),
+        "it spawns by itself: {} then {}",
+        before,
+        after.len()
+    );
+}
+
+/// A jump that may take only one step per particle still spawns them all, at
+/// the right ages.
+#[test]
+fn a_jump_keeps_its_particles_when_the_budget_is_small() {
+    let Some(mut player) = Player::new(&[&[rising()]]) else {
+        return;
+    };
+    player.catch_up = 0;
+    player.step(&[timed(1.9, crate::NO_STOP)]);
+    let jumped = shown(&player);
+    assert!((72..=74).contains(&jumped.len()), "{}", jumped.len());
+    assert!(jumped.iter().all(|p| (p.1 - p.2).abs() < 1e-3));
 }

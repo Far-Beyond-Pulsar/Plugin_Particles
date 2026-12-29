@@ -12,6 +12,7 @@ const EMITTER_KEYS: u32 = 8u;
 // `ParticleInstance::flags` (`gpu_types::instance_flags`).
 const INSTANCE_LIVE: u32 = 1u;
 const INSTANCE_SPAWNING: u32 = 2u;
+const INSTANCE_TIMED: u32 = 4u;
 
 // `ParticleEmitter::flags` (`gpu_types::emitter_flags`).
 const EMITTER_ORIENTED: u32 = 1u;
@@ -43,6 +44,9 @@ struct ParticleInstance {
     textures: array<u32, 8>,
     // Away from the ground where it is (+Y in a level without planets).
     up: vec4<f32>,
+    // Of a timed one: seconds since it started, and the time from which it
+    // spawns nothing.
+    play: vec4<f32>,
     // The owner's axes (unscaled), its position in the frame's space in `w`.
     axis_x: vec4<f32>,
     axis_y: vec4<f32>,

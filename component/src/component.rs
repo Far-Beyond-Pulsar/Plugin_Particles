@@ -29,6 +29,40 @@ use crate::emitter::{ColorKey, ParticleEmitter, ParticleEmitterShape, SizeKey};
 /// The class name scripts and level files use.
 pub const PARTICLE_EMITTER_CLASS_NAME: &str = "ParticleEmitterComponent";
 
+/// What a timeline says of an emitter it drives. While it is there the
+/// emitter has no clock of its own: what it shows follows from `time`, so it
+/// can stand still, run slow or jump either way. Nothing authored changes;
+/// without it the component plays as it always did.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimelinePlay {
+    /// The effect to play; empty: the component's own.
+    pub effect: ParticleEffectPath,
+    /// Seconds since the effect started; below 0 nothing has.
+    pub time: f32,
+    /// The time from which it spawns nothing; none: it goes on.
+    pub stop: Option<f32>,
+    /// 0 to 1: multiplies the opacity of its particles.
+    pub weight: f32,
+    /// Whose it is (a driver's clip, `(player, clip)`): none for a script.
+    pub owner: Option<(u64, u64)>,
+    /// Over: the emitter is on its own clock again, and `effect` stays for
+    /// the particles it made.
+    pub tail: bool,
+}
+
+impl Default for TimelinePlay {
+    fn default() -> Self {
+        Self {
+            effect: ParticleEffectPath::default(),
+            time: 0.0,
+            stop: None,
+            weight: 1.0,
+            owner: None,
+            tail: false,
+        }
+    }
+}
+
 #[engine_class(category = "Rendering", clone, debug, serialize, deserialize)]
 #[category("Effect", category_color = "#D9643A")]
 #[category("Particles", category_color = "#D9643A")]
@@ -192,6 +226,10 @@ pub struct ParticleEmitterComponent {
     /// state, not authored.
     #[serde(skip)]
     pub up: [f32; 3],
+    /// Where a timeline has it, while one drives it. Runtime state, not
+    /// authored.
+    #[serde(skip)]
+    pub timeline: Option<TimelinePlay>,
     /// The image `texture` names, as the world loaded it. Never authored.
     #[serde(skip)]
     pub image: BoundTexture,
@@ -251,6 +289,7 @@ impl Default for ParticleEmitterComponent {
             burst_total: 0,
             restarts: 0,
             up: [0.0, 1.0, 0.0],
+            timeline: None,
             image: BoundTexture::default(),
             #[cfg(feature = "gpu")]
             loaded: BoundEffect::default(),
@@ -259,6 +298,14 @@ impl Default for ParticleEmitterComponent {
 }
 
 impl ParticleEmitterComponent {
+    /// The effect file it plays now: a timeline's, or its own.
+    pub fn played_effect(&self) -> &ParticleEffectPath {
+        match &self.timeline {
+            Some(play) if !play.effect.is_empty() => &play.effect,
+            _ => &self.effect,
+        }
+    }
+
     /// The one emitter its own fields make, played with no effect file.
     pub fn emitter(&self) -> ParticleEmitter {
         let size = self.start_size.max(self.end_size);
@@ -359,6 +406,56 @@ impl ParticleEmitterComponent {
         Ok(())
     }
 
+    /// Show it as it is `time` seconds after its start, and hold it there
+    /// until told another time: advanced a little each frame it plays, moved
+    /// back or far ahead it is rebuilt as it would be then. While it is held
+    /// it spawns by the time alone, whether or not it is set to spawn.
+    #[world_method(category = "Particles")]
+    fn seek(
+        world: &mut pulsar_scenedb::World,
+        entity: pulsar_scenedb::Entity,
+        time: f32,
+    ) -> Result<(), String> {
+        if !time.is_finite() {
+            return Err("the time must be a number".into());
+        }
+        let mut emitter = world
+            .get_mut::<ParticleEmitterComponent>(entity)
+            .ok_or("ParticleEmitterComponent is missing")?;
+        let play = emitter.timeline.get_or_insert_default();
+        play.time = time;
+        play.tail = false;
+        Ok(())
+    }
+
+    /// Spawn nothing from `time` on; the particles born before live out their
+    /// lives. Below 0, never stop. Of an emitter held by [`Self::seek`].
+    #[world_method(category = "Particles")]
+    fn stop_at(
+        world: &mut pulsar_scenedb::World,
+        entity: pulsar_scenedb::Entity,
+        time: f32,
+    ) -> Result<(), String> {
+        let mut emitter = world
+            .get_mut::<ParticleEmitterComponent>(entity)
+            .ok_or("ParticleEmitterComponent is missing")?;
+        emitter.timeline.get_or_insert_default().stop = (time >= 0.0).then_some(time);
+        Ok(())
+    }
+
+    /// Give it its own clock again, after [`Self::seek`].
+    #[world_method(category = "Particles")]
+    fn release_time(
+        world: &mut pulsar_scenedb::World,
+        entity: pulsar_scenedb::Entity,
+    ) -> Result<(), String> {
+        world
+            .get_mut::<ParticleEmitterComponent>(entity)
+            .ok_or("ParticleEmitterComponent is missing")?
+            .timeline = None;
+        Ok(())
+    }
+
     /// Play it again from its start: its timed bursts and its run begin
     /// anew. Particles already flying live out their lives.
     #[world_method(category = "Particles")]
@@ -386,7 +483,7 @@ fn collect_handles(value: *const (), out: &mut Vec<HandleId>) {
     let emitter = unsafe { &*(value as *const ParticleEmitterComponent) };
     collect_texture(&emitter.texture, out);
     #[cfg(feature = "gpu")]
-    out.push(effect_asset_id(&emitter.effect).handle());
+    out.push(effect_asset_id(emitter.played_effect()).handle());
 }
 
 pulsar_scenedb::pulsar_reflection::inventory::submit! {
@@ -408,7 +505,8 @@ pub fn register_bindings() {
     pulsar_scenedb::register_binding::<ParticleEmitterComponent>(
         crate::effect::PARTICLE_EFFECT_ASSET_KIND,
         |emitter: &mut ParticleEmitterComponent, view: &AssetView| {
-            emitter.loaded.bind(&emitter.effect, view);
+            let path = emitter.played_effect().clone();
+            emitter.loaded.bind(&path, view);
         },
     );
 }

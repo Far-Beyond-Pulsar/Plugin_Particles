@@ -418,6 +418,8 @@ pub struct PlacedParticles {
     #[gpu]
     pub up: [f32; 4],
     #[gpu]
+    pub play: [f32; 4],
+    #[gpu]
     pub axes: [[f32; 4]; 3],
     #[gpu]
     pub row: u32,
@@ -428,4 +430,4 @@ pub struct PlacedParticles {
     #[gpu]
     pub _pad: u32,
 }
-same_layout!(PlacedParticles, helio_pass_corona::ParticleInstanceRow, helio_pass_corona::CORONA_EMITTERS, "corona_emitters"; flags, burst_total, restarts, size_scale, tint, textures, up, axes, row, generation, hidden, _pad);
+same_layout!(PlacedParticles, helio_pass_corona::ParticleInstanceRow, helio_pass_corona::CORONA_EMITTERS, "corona_emitters"; flags, burst_total, restarts, size_scale, tint, textures, up, play, axes, row, generation, hidden, _pad);

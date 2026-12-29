@@ -8,20 +8,35 @@ pub static PARTICLES: Group = Group {
     key: "particles",
     title: "Particles",
     description: "The GPU particle pool every emitter draws from",
-    settings: &[pick(
-        "max_particles",
-        "Particle Pool",
-        "Limits",
-        &[
-            choice("65536", "64k"),
-            choice("262144", "256k"),
-            choice("1048576", "1M"),
-            choice("2097152", "2M"),
-        ],
-        "1048576",
-        "Most particles alive at once across every emitter. They all spawn from the one pool; \
+    settings: &[
+        pick(
+            "max_particles",
+            "Particle Pool",
+            "Limits",
+            &[
+                choice("65536", "64k"),
+                choice("262144", "256k"),
+                choice("1048576", "1M"),
+                choice("2097152", "2M"),
+            ],
+            "1048576",
+            "Most particles alive at once across every emitter. They all spawn from the one pool; \
          while none is free, no new ones appear. Video memory is about 140 bytes a particle",
-    )],
+        ),
+        pick(
+            "catch_up_steps",
+            "Timeline Catch-Up",
+            "Limits",
+            &[
+                choice("262144", "Low"),
+                choice("1048576", "Medium"),
+                choice("4194304", "High"),
+            ],
+            "1048576",
+            "Particle steps one frame may spend rebuilding an effect a timeline jumped in. \
+             Fewer steps move each particle from its birth more coarsely",
+        ),
+    ],
 };
 
 /// The particles' settings ([`PARTICLES`] describes them): the pass sizes its
@@ -29,12 +44,15 @@ pub static PARTICLES: Group = Group {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParticleSettings {
     pub max_particles: u32,
+    /// Particle steps a frame for effects a timeline jumped in.
+    pub catch_up_steps: u32,
 }
 
 impl Default for ParticleSettings {
     fn default() -> Self {
         Self {
             max_particles: 1_048_576,
+            catch_up_steps: 1_048_576,
         }
     }
 }
@@ -48,6 +66,10 @@ impl ParticleSettings {
                 .text("max_particles")
                 .parse()
                 .unwrap_or(Self::default().max_particles),
+            catch_up_steps: settings
+                .text("catch_up_steps")
+                .parse()
+                .unwrap_or(Self::default().catch_up_steps),
         }
     }
 

@@ -4,7 +4,8 @@
 use super::*;
 
 use helio_pass_corona::{
-    NO_TEXTURE, PARTICLE_EFFECT_EMITTERS, PENDING_TEXTURE, ParticleEmitterRow, instance_flags,
+    NO_STOP, NO_TEXTURE, PARTICLE_EFFECT_EMITTERS, PENDING_TEXTURE, ParticleEmitterRow,
+    instance_flags,
 };
 use pulsar_scenedb::gpu::{
     GpuMirrorHandle, SceneGpuStore, clear_derived_row, structural_content_id, write_derived_row,
@@ -34,6 +35,9 @@ pub struct CoronaEmitterSourceRow {
     /// Away from the ground where it is.
     #[gpu]
     pub up: [f32; 4],
+    /// Where a timeline has it: its time and stop.
+    #[gpu]
+    pub play: [f32; 4],
 }
 
 impl CoronaEmitterSourceRow {
@@ -44,11 +48,26 @@ impl CoronaEmitterSourceRow {
         if !emitter.enabled {
             return bytemuck::Zeroable::zeroed();
         }
-        let spawning = if emitter.emitting {
-            instance_flags::SPAWNING
-        } else {
-            0
+        // A timeline spawns by its time alone.
+        let held = emitter.timeline.as_ref().filter(|play| !play.tail);
+        let spawning = match held {
+            Some(_) => instance_flags::SPAWNING | instance_flags::TIMED,
+            None if emitter.emitting => instance_flags::SPAWNING,
+            None => 0,
         };
+        let mut tint = emitter.effect_tint;
+        let mut play = [0.0; 4];
+        if let Some(timed) = &emitter.timeline {
+            tint[3] *= timed.weight.clamp(0.0, 1.0);
+        }
+        if let Some(timed) = held {
+            play[0] = if timed.time.is_finite() {
+                timed.time
+            } else {
+                0.0
+            };
+            play[1] = timed.stop.map_or(NO_STOP, |stop| stop.max(0.0));
+        }
         Self {
             state: [
                 instance_flags::LIVE | spawning,
@@ -56,9 +75,10 @@ impl CoronaEmitterSourceRow {
                 emitter.restarts,
                 emitter.effect_scale.max(0.0).to_bits(),
             ],
-            tint: emitter.effect_tint,
+            tint,
             textures,
             up: [emitter.up[0], emitter.up[1], emitter.up[2], 0.0],
+            play,
         }
     }
 }
@@ -87,12 +107,13 @@ impl PlayedEmittersRow {
     /// The emitters of its effect file; of its own fields with none. None
     /// while the file loads.
     pub fn of(emitter: &ParticleEmitterComponent) -> Self {
-        let emitters = if emitter.effect.is_empty() {
+        let effect = emitter.played_effect();
+        let emitters = if effect.is_empty() {
             vec![emitter.emitter().to_row()]
         } else {
             emitter
                 .loaded
-                .for_path(&emitter.effect)
+                .for_path(effect)
                 .map_or_else(Vec::new, |effect| effect.rows().to_vec())
         };
         Self::playing(emitters)
@@ -114,7 +135,7 @@ fn texture_slots(
     emitter: &ParticleEmitterComponent,
     mirror: &GpuMirrorHandle,
 ) -> [u32; PARTICLE_EFFECT_EMITTERS] {
-    if let Some(effect) = emitter.loaded.for_path(&emitter.effect) {
+    if let Some(effect) = emitter.loaded.for_path(emitter.played_effect()) {
         return effect.texture_slots(mirror);
     }
     let mut slots = [NO_TEXTURE; PARTICLE_EFFECT_EMITTERS];

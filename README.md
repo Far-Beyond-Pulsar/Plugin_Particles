@@ -69,6 +69,20 @@ Limits: particles meet box, sphere, capsule, cylinder and cone colliders, not tr
 not collision sources, Pulsar-Native's `.agents/COLLISION_SOURCES.md`); they cast no shadow; the whole scene shares the
 pool of `project.particles` (`Max Particles`), and an emitter that finds it empty waits.
 
+## Timelines
+
+A sequence drives a `.particles` clip on the emitter its track is bound to (the plugin's `particles` driver of
+`pulsar_timeline`), and a script does the same with `seek`, `stop_at` and `release_time`. A held emitter has no clock
+of its own: its rate and timed bursts are a function of the time it is given, and each particle takes its randomness
+from its number. Played forwards it spawns what is born in each step. Moved backwards or far ahead it is rebuilt in
+one step: every particle still alive at that time is spawned and moved from its birth to now, in steps the project's
+**Timeline Catch-Up** budget allows. The same time shows the same particles, so scrubbing and baking agree.
+
+What a rebuild does not bring back: the particles scripts' `burst` asked for, the owner's earlier movement (the
+rebuilt particles start where the emitter is now), and the exact paths through turbulence, wind and collisions, which
+depend on the length of the steps. A clip that ends leaves its particles to die; scrubbing back past a clip's start
+does not remove them.
+
 ## Render graph nodes
 
 Every pass the plugin's feature adds to the default pipeline is a node of `.rendergraph` assets, registered from its feature (`registrar.node`, so only while the plugin is enabled) with generated pins, an `Enabled` parameter and the default placement below. A graph naming one while `pulsar.particles` is disabled fails validation with the plugin named. Test: `tests/graph_node.rs`; see Pulsar-Native's `.agents/RENDER_GRAPH.md` ("Plugin nodes").
