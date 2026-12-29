@@ -16,7 +16,7 @@ use helio_component::asset_component::{asset_source, declared_asset_id};
 use helio_pass_corona::PARTICLE_EFFECT_EMITTERS;
 use pulsar_scenedb::AssetId;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The SceneDB asset kind of effects.
 pub const PARTICLE_EFFECT_ASSET_KIND: &str = "pulsar.particles.effect";
@@ -69,8 +69,18 @@ pub fn effect_asset_id(path: &str) -> AssetId {
     })
 }
 
+/// Reads the effect file at `source`, a project-relative path.
+pub fn read_effect(source: &str) -> Result<ParticleEffect, String> {
+    let root = engine_state::get_project_path().map_or_else(PathBuf::new, PathBuf::from);
+    let path = helio_component::subsystems::resolve_asset_path(&root, source);
+    let text = engine_fs::virtual_fs::read_to_string(&path)
+        .map_err(|error| format!("could not read '{}': {error}", path.display()))?;
+    ParticleEffect::from_json(&text).map_err(|error| format!("'{source}': {error}"))
+}
+
 /// The effects a changed file is.
 pub fn sources_for_file(path: &Path) -> Vec<String> {
+    crate::timeline::forget_lengths();
     asset_source(&path.to_string_lossy()).into_iter().collect()
 }
 

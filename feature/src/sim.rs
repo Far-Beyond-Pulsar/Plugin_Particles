@@ -12,9 +12,11 @@ use crate::{MAX_PARTICLE_INSTANCES, PARTICLE_EFFECT_EMITTERS};
 pub(crate) const PARTICLE_BYTES: u64 = 48;
 pub(crate) const LINK_BYTES: u64 = 32;
 pub(crate) const STATE_BYTES: u64 = 8;
-const JOB_BYTES: u64 = 24;
+const JOB_BYTES: u64 = 32;
+/// WGSL `EMITTER_SPANS`: most jobs one emitter gets besides its full ones.
+const EMITTER_SPANS: u64 = 12;
 /// A component's colliders in reach (WGSL `Reach`).
-pub(crate) const REACH_BYTES: u64 = 304;
+pub(crate) const REACH_BYTES: u64 = 320;
 /// `Pool`'s bytes before its arguments, and before its counts by emitter.
 const POOL_ARGS_AT: u64 = 32;
 const POOL_HEADER_BYTES: u64 = 64;
@@ -36,6 +38,9 @@ pub(crate) struct SimFrame {
     pub instances: u32,
     pub origin_shift: [f32; 3],
     pub time: f32,
+    /// Particle steps a timed component's jump may take in one step.
+    pub catch_up: u32,
+    pub _pad: [u32; 3],
 }
 
 /// The scene's rows a step reads.
@@ -73,11 +78,11 @@ impl Particles {
             particles: of("Particles", PARTICLE_BYTES),
             live: [of("Particles Live A", 4), of("Particles Live B", 4)],
             free: of("Particles Free", 4),
-            // A job is 64 particles, or an emitter's last few.
+            // A job is 64 particles, or the last few of an emitter's span.
             jobs: gpu_buffer(
                 device,
                 "Particles Spawn Jobs",
-                (u64::from(capacity.div_ceil(64)) + EMITTERS) * JOB_BYTES,
+                (u64::from(capacity.div_ceil(64)) + EMITTERS * EMITTER_SPANS) * JOB_BYTES,
                 BufferUsages::STORAGE,
             ),
         }

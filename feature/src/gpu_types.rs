@@ -31,6 +31,9 @@ pub mod instance_flags {
     pub const LIVE: u32 = 1;
     /// Its emitters spawn by themselves; off, only scripts' bursts do.
     pub const SPAWNING: u32 = 2;
+    /// A timeline says where its clock is ([`super::ParticleInstanceRow::play`]):
+    /// what it shows follows from that time.
+    pub const TIMED: u32 = 4;
 }
 
 /// Bits of [`ParticleEmitterRow::flags`].
@@ -180,6 +183,9 @@ pub struct ParticleInstanceRow {
     pub tint: [f32; 4],
     pub textures: [u32; PARTICLE_EFFECT_EMITTERS],
     pub up: [f32; 4],
+    /// Of a timed one ([`instance_flags::TIMED`]): seconds since it started,
+    /// and the time from which it spawns nothing ([`NO_STOP`]: never).
+    pub play: [f32; 4],
     pub axes: [[f32; 4]; 3],
     pub row: u32,
     pub generation: u32,
@@ -191,7 +197,10 @@ pub struct ParticleInstanceRow {
 unsafe impl pulsar_scenedb::Pod for ParticleInstanceRow {}
 
 /// Words of a source row: [`ParticleInstanceRow`] up to its axes.
-pub const SOURCE_WORDS: u32 = 20;
+pub const SOURCE_WORDS: u32 = 24;
+
+/// [`ParticleInstanceRow::play`]'s stop of one that is never stopped.
+pub const NO_STOP: f32 = 1.0e30;
 
 /// The placed components' rows, packed into [`MAX_PARTICLE_INSTANCES`].
 #[cfg(feature = "gpu")]

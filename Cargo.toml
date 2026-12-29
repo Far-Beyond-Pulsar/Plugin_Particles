@@ -29,6 +29,8 @@ editor = ["gpu", "particles_component/editor", "dep:particles_editor", "dep:plug
 plugin_editor_api = { workspace = true, optional = true }
 # The plugin gate and the registrations' collection.
 pulsar_plugins = { workspace = true }
+# The timeline driver's registration.
+pulsar_timeline = { workspace = true }
 # The plugin's crates.
 particles_component = { path = "component", default-features = false }
 # The effect editor and the trait it registers through (`editor`).

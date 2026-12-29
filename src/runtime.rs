@@ -2,7 +2,11 @@
 //! runtime contribution, grouped by the engine seam it plugs into.
 
 use engine_backend::scene::{ClassSpec, ComponentsBuilder};
-use particles_component::{EmittersStand, ParticleEmitterComponent};
+use particles_component::{
+    EmittersStand, PARTICLE_DRIVER, PARTICLE_DRIVER_EXTENSIONS, PARTICLE_DRIVER_NAME,
+    ParticleEmitterComponent,
+};
+use pulsar_timeline::DriverRegistration;
 use pulsar_world_registry::SceneSubsystemRegistration;
 
 /// Everything the plugin registers for a game (and the editor).
@@ -11,6 +15,15 @@ pub(crate) fn build(p: &mut pulsar_plugins::PluginBuilder) {
 
     p.components()
         .class::<ParticleEmitterComponent>(ClassSpec::default());
+
+    // Effects as clips on a timeline.
+    p.add(DriverRegistration {
+        origin: p.origin(),
+        name: PARTICLE_DRIVER_NAME,
+        label: "Particles",
+        extensions: PARTICLE_DRIVER_EXTENSIONS,
+        driver: &PARTICLE_DRIVER,
+    });
 
     // On a planet, particles rise and fall by the up there.
     p.add(SceneSubsystemRegistration {
@@ -37,6 +50,12 @@ mod tests {
             "features: {:?}",
             features.ids()
         );
+    }
+
+    #[test]
+    fn registers_its_timeline_driver() {
+        let driver = pulsar_timeline::driver_for("fx/fire.particles").expect("a driver");
+        assert_eq!(driver.name, "particles");
     }
 
     /// Every registration of the plugin names this root, so it resolves to

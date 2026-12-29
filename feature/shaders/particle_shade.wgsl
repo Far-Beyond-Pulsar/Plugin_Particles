@@ -107,6 +107,8 @@ fn add_sprite(s: ParticleSprite) {
 fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= pool_counts[POOL_LIVE_WORD] { return; }
     let p = particles[live[id.x]];
+    // Spawned by a jump past its own life: the next step frees it.
+    if p.age >= p.lifetime { return; }
     let instance = instances[links[p.owner].packed];
     let which = p.tag & (EFFECT_EMITTERS - 1u);
     let e = emitters[effects[p.owner].x + which];
