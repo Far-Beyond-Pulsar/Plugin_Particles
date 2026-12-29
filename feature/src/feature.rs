@@ -34,7 +34,7 @@ impl Feature for CoronaFeature {
                     wind::request(build)?;
                     // What stops the rain is asked only while some falls.
                     let falls = Arc::new(AtomicBool::new(false));
-                    shelter::request_while(build, falls.clone())?;
+                    let is_sheltered = shelter::request_while(build, falls.clone())?;
                     let env = &mut *build.env;
                     let setup = CoronaBuild {
                         format: env.scene_format(),
@@ -45,6 +45,7 @@ impl Feature for CoronaFeature {
                             .copied()
                             .unwrap_or_default(),
                         falls,
+                        is_sheltered,
                     };
                     let pass = CoronaPass::new(env.device, env.queue, setup);
                     build.graph.add_pass(Box::new(pass));

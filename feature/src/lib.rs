@@ -243,6 +243,8 @@ pub struct CoronaPass {
     falling: Option<fall::FallStep>,
     /// Whether anything falls, for who makes the frame's shelter.
     falls: Arc<AtomicBool>,
+    /// Someone makes it.
+    is_sheltered: bool,
     /// Stands in for the components' rows in a scene without the columns.
     no_rows: wgpu::Buffer,
     /// Seconds of the frame, and in all.
@@ -266,6 +268,8 @@ pub(crate) struct CoronaBuild {
     pub settings: ParticleSettings,
     /// Set in the frames in which something falls from the sky.
     pub falls: Arc<AtomicBool>,
+    /// Whether someone makes the frame's shelter while it is set.
+    pub is_sheltered: bool,
 }
 
 /// Bytes of the stand-in for the components' rows: one of each at least.
@@ -302,6 +306,7 @@ impl CoronaPass {
             fall: fall::Fall::default(),
             falling: None,
             falls: build.falls,
+            is_sheltered: build.is_sheltered,
             no_rows: bindings::gpu_buffer(
                 device,
                 "Particles No Rows",
@@ -595,6 +600,10 @@ impl RenderPass for CoronaPass {
         let rows = [self.io.instances, self.io.effects, self.io.emitters]
             .map(|port| ctx.rows(port).map(|rows| rows.buffer));
         let has_rows = rows.iter().all(Option::is_some);
+        if self.is_sheltered && !ctx.written(self.io.shelter) {
+            // It joins the frame after this pass did (`shelter::request_while`).
+            self.falling = None;
+        }
         if !has_rows && self.falling.is_none() {
             self.clear_mask(ctx);
             return Ok(());
