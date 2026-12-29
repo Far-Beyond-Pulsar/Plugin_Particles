@@ -527,12 +527,12 @@ fn falls(
     roof: Option<f32>,
     only_splashes: bool,
 ) -> Option<Vec<Fallen>> {
-    use helio_frame_api::shelter::{Place, ShelterFrame, FORMAT, SIDE};
+    use helio_frame_api::shelter::{Level, Place, ShelterFrame, FORMAT, SIDE};
     const MOST: u32 = 98_304;
     let mut player = Player::new(&[&[still()]])?;
     let mut unlit = Unlit::new(&player.device, POOL + crate::fall::room(MOST));
     let camera = camera_at(&player.device, EYE, 1.2);
-    let place = Place::round(EYE.as_dvec3(), glam::DVec3::Y);
+    let place = Place::round(EYE.as_dvec3(), glam::DVec3::Y, Level::Near);
     let (first, ways) = place.columns(glam::DVec3::ZERO);
     let heights: Vec<f32> = (0..SIDE * SIDE)
         .map(|i| first + ways[0] * (i % SIDE) as f32 + ways[1] * (i / SIDE) as f32)
