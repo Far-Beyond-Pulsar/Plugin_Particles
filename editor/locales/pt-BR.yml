@@ -19,6 +19,9 @@ Particles.Panel.Effect: Efeito de partículas
 Particles.Panel.Empty: Um efeito reproduz seus emissores juntos. Adicione um para começar.
 Particles.History.Toggle: Ligar ou desligar emissor
 Particles.Panel.SearchProperties: "Pesquisar propriedades"
+Particles.Pool.Use: "Partículas vivas no nível: %{live} de %{capacity} (%{percent}% do pool)"
+Particles.Pool.Idle: "Nenhum nível está reproduzindo partículas"
+Particles.Pool.Full: "O pool de partículas está cheio, então os efeitos param de emitir. Aumente o pool de partículas nas configurações do projeto ou reduza o máximo de partículas dos emissores."
 
 
 
