@@ -2,6 +2,7 @@
 //! describes the renderer's). What an emitter does is its component's.
 
 use helio_settings::{choice, pick, Group, Resolved};
+use helio_settings::{following, quality_preset};
 
 /// The particles' limits. A host lists it with its other settings groups.
 pub static PARTICLES: Group = Group {
@@ -9,7 +10,7 @@ pub static PARTICLES: Group = Group {
     title: "Particles",
     description: "The GPU particle pool every emitter draws from",
     settings: &[
-        pick(
+        following(quality_preset!(Text: "262144", "1048576", "1048576", "2097152"), pick(
             "max_particles",
             "Particle Pool",
             "Limits",
@@ -22,8 +23,8 @@ pub static PARTICLES: Group = Group {
             "1048576",
             "Most particles alive at once across every emitter. They all spawn from the one pool; \
          while none is free, no new ones appear. Video memory is about 140 bytes a particle",
-        ),
-        pick(
+        )),
+        following(quality_preset!(Text: "262144", "1048576", "1048576", "4194304"), pick(
             "catch_up_steps",
             "Timeline Catch-Up",
             "Limits",
@@ -35,8 +36,8 @@ pub static PARTICLES: Group = Group {
             "1048576",
             "Particle steps one frame may spend rebuilding an effect a timeline jumped in. \
              Fewer steps move each particle from its birth more coarsely",
-        ),
-        pick(
+        )),
+        following(quality_preset!(Text: "12288", "24576", "49152", "98304"), pick(
             "falling",
             "Rain and Snow",
             "Weather",
@@ -51,7 +52,7 @@ pub static PARTICLES: Group = Group {
             "Most drops, and most flakes, that fall round the camera while the weather brings \
              rain or snow. Only those in view cost anything to light and draw. With fewer, each \
              stands for more of the rain",
-        ),
+        )),
     ],
 };
 
