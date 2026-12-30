@@ -210,7 +210,7 @@ impl ParticleEffectEditor {
                 cx,
                 self.document.path().to_path_buf(),
                 move |path| {
-                    engine_fs::virtual_fs::write_file(path, text.as_bytes())
+                    engine_fs::virtual_fs::save_file(path, text.as_bytes())
                         .map_err(|error| error.to_string())
                 },
                 move |editor, result, cx| {
