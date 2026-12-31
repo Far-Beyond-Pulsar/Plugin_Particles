@@ -8,7 +8,7 @@ use helio_core::cmd::CommandRecorder;
 use helio_frame_api::collision::{shape, PlacedCollider};
 use wgpu::util::DeviceExt;
 
-use crate::shade::{FallInputs, LightFrame, LightInputs, NoLight, Shading, Shadows};
+use crate::shade::{FallInputs, LightFrame, LightInputs, NoLight, Shading, Shadows, Through};
 use crate::sim::{SimFrame, SimInputs, Simulated, Simulation};
 use crate::{
     emitter_flags, emitter_shapes, instance_flags, ParticleEmitterRow, ParticleInstanceRow,
@@ -49,6 +49,9 @@ struct Player {
     wind: [f32; WIND_WORDS],
     /// Particle steps a jump may take.
     catch_up: u32,
+    /// Seconds the next step takes: the game's clock, which a host pauses,
+    /// slows and speeds up.
+    dt: f32,
     /// Let go after the device.
     _serial: MutexGuard<'static, ()>,
 }
@@ -85,6 +88,7 @@ impl Player {
             origin_shift: [0.0; 3],
             wind: [0.0; WIND_WORDS],
             catch_up: 1 << 20,
+            dt: DT,
             _serial: serial,
         })
     }
@@ -136,7 +140,7 @@ impl Player {
             &mut cmds,
             &inputs,
             SimFrame {
-                dt: DT,
+                dt: self.dt,
                 origin_shift: self.origin_shift,
                 catch_up: self.catch_up,
                 ..Zeroable::zeroed()
@@ -171,6 +175,38 @@ impl Player {
             .unwrap();
         let bytes = staging.slice(..).get_mapped_range().unwrap().to_vec();
         bytemuck::pod_collect_to_vec(&bytes)
+    }
+
+    /// The bytes of a texture whose texels have `size` bytes, row by row.
+    fn texels(&self, texture: &wgpu::Texture, size: u32) -> Vec<u8> {
+        let row = texture.width() * size;
+        let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(padded * texture.height()),
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: None,
+                },
+            },
+            texture.size(),
+        );
+        self.queue.submit([encoder.finish()]);
+        let words = self.read(&buffer);
+        bytemuck::cast_slice::<u32, u8>(&words)
+            .chunks(padded as usize)
+            .flat_map(|line| &line[..row as usize])
+            .copied()
+            .collect()
     }
 
     /// The live particles; the pool's own counts are checked on the way.
@@ -310,13 +346,177 @@ fn emitters_share_the_pool() {
         "half a second of 250 a second: {steady}"
     );
 
+    let counts = |player: &Player| {
+        let header = player.read(player.sim.result().pool);
+        crate::pool_use::counts(&header)
+    };
+    assert!(!counts(&player).1, "room to spare");
+
     // More than there is: it gets what is free.
     player.step(&[playing, at(1, [0.0; 3], POOL * 2)]);
+    assert_eq!(counts(&player), (POOL, true), "the pool ran out");
     let taken = player.alive();
     assert_eq!(taken.len(), POOL as usize);
     // Gone, its slots are free again (`alive` checks the counts).
     player.step(&[playing]);
     assert!(player.alive().len() < 300);
+}
+
+/// An emitter's births follow the game's clock: however the time is cut into
+/// steps, slowed or stopped, as many are born in as much of it, and a paused
+/// one neither ages nor spawns.
+#[test]
+fn births_and_ages_follow_the_clock() {
+    let mut rate = still();
+    rate.rate = 300.0;
+    let playing = at(0, [0.0; 3], 0);
+    let play = |steps: &[f32]| {
+        let mut player = Player::new(&[&[rate]])?;
+        for &dt in steps {
+            player.dt = dt;
+            player.step(&[playing]);
+        }
+        Some(player)
+    };
+    let uneven: Vec<f32> = [1.0 / 30.0, 1.0 / 144.0, 1.0 / 20.0, 1.0 / 90.0]
+        .iter()
+        .copied()
+        .cycle()
+        .scan(0.0f32, |seconds, dt| {
+            let left = 1.0 - *seconds;
+            *seconds += dt;
+            (left > 0.0).then(|| dt.min(left))
+        })
+        .collect();
+    for (name, steps) in [
+        ("even", vec![DT; 60]),
+        ("long", vec![1.0 / 15.0; 15]),
+        ("uneven", uneven),
+        ("slowed", vec![DT * 0.25; 240]),
+        ("quickened", vec![DT * 2.0; 30]),
+    ] {
+        let Some(player) = play(&steps) else {
+            return;
+        };
+        let born = player.alive().len();
+        assert!((298..=302).contains(&born), "{name}: {born} in one second");
+    }
+
+    let Some(mut player) = play(&[DT; 30]) else {
+        return;
+    };
+    let ages = |player: &Player| {
+        let mut ages: Vec<u32> = player.alive().iter().map(|p| p.age.to_bits()).collect();
+        ages.sort_unstable();
+        ages
+    };
+    let before = ages(&player);
+    player.dt = 0.0;
+    for _ in 0..30 {
+        player.step(&[playing]);
+    }
+    assert!(ages(&player) == before, "paused");
+
+    // Started again: none of the old ones, and the new ones from the start.
+    player.dt = DT;
+    let restarted = ParticleInstanceRow {
+        generation: 2,
+        ..playing
+    };
+    player.step(&[restarted]);
+    let young = player.alive();
+    assert!(
+        (1..=6).contains(&young.len()),
+        "{} after a restart",
+        young.len()
+    );
+    assert!(young.iter().all(|p| p.age <= DT));
+}
+
+/// A lifetime of nothing or less, from a row nobody clamped, makes no particle
+/// with a value that is not a number, and none that stays.
+#[test]
+fn a_lifetime_of_nothing_is_a_short_one() {
+    for (lifetime, variation) in [(0.0, 0.0), (-1.0, 0.0), (0.0, 1.0)] {
+        let mut row = still();
+        row.lifetime = lifetime;
+        row.lifetime_variation = variation;
+        row.rate = 600.0;
+        let Some(mut player) = Player::new(&[&[row]]) else {
+            return;
+        };
+        for _ in 0..4 {
+            player.step(&[at(0, [0.0; 3], 20)]);
+        }
+        for p in player.alive() {
+            let values = [p.age, p.lifetime].into_iter();
+            assert!(
+                values
+                    .chain(p.position)
+                    .chain(p.velocity)
+                    .all(f32::is_finite),
+                "{lifetime} +- {variation}: {p:?}"
+            );
+            assert!(p.lifetime >= 0.01 && p.age <= p.lifetime, "{p:?}");
+        }
+        for _ in 0..90 {
+            player.step(&[]);
+        }
+        assert_eq!(player.alive().len(), 0, "{lifetime} +- {variation} stayed");
+    }
+}
+
+/// Every component the pass has room for, each with every emitter an effect may
+/// have, and none at all: the dispatches cover them all.
+#[test]
+fn as_many_emitters_as_there_may_be() {
+    let mut one = still();
+    one.max_particles = 1;
+    let effect = [one; PARTICLE_EFFECT_EMITTERS];
+    let effects = vec![&effect[..]; MAX_PARTICLE_INSTANCES as usize];
+    let Some(mut player) = Player::new(&effects) else {
+        return;
+    };
+    player.step(&[]);
+    assert_eq!(player.alive().len(), 0);
+    let placed = |burst| {
+        (0..MAX_PARTICLE_INSTANCES)
+            .map(|row| at(row, [0.0; 3], burst))
+            .collect::<Vec<_>>()
+    };
+    player.step(&placed(0));
+    player.step(&placed(1));
+    // More emitters than the pool has slots: it gives what it has.
+    let asked = MAX_PARTICLE_INSTANCES as usize * PARTICLE_EFFECT_EMITTERS;
+    assert!(asked > POOL as usize);
+    assert_eq!(player.alive().len(), POOL as usize);
+}
+
+/// A pool whose size is no multiple of the workgroup's gives every slot and no
+/// more, and every size the settings offer is one a device can dispatch.
+#[test]
+fn a_pool_of_any_size_is_dispatched_whole() {
+    let groups = wgpu::Limits::default().max_compute_workgroups_per_dimension;
+    let helio_settings::Kind::Choice(choices) = crate::settings::PARTICLES.settings[0].kind else {
+        panic!("a choice");
+    };
+    for choice in choices {
+        let pool: u32 = choice.value.parse().unwrap();
+        assert!(pool.div_ceil(64) <= groups, "{pool}");
+    }
+
+    let mut all = still();
+    all.max_particles = 1000;
+    for size in [1, 63, 65, 200] {
+        let Some(mut player) = Player::new(&[&[all]]) else {
+            return;
+        };
+        player.sim.set_capacity(&player.device, size);
+        player.step(&[at(0, [0.0; 3], 0)]);
+        player.step(&[at(0, [0.0; 3], 500)]);
+        let header = player.read(player.sim.result().pool);
+        assert_eq!((header[1], header[2]), (size, 0), "a pool of {size}");
+    }
 }
 
 /// An effect plays the same whichever slots of the pool its particles take:
@@ -363,6 +563,8 @@ struct Unlit {
     lights: wgpu::Buffer,
     shadow_matrices: wgpu::Buffer,
     shadow_atlas: wgpu::TextureView,
+    /// What the live portal chains can show, and how many there are.
+    portals: Option<(wgpu::Buffer, u32)>,
 }
 
 impl Unlit {
@@ -400,6 +602,7 @@ impl Unlit {
             lights: zeros("No Lights", light),
             shadow_matrices: zeros("No Shadows", 256),
             shadow_atlas,
+            portals: None,
         }
     }
 
@@ -423,6 +626,10 @@ impl Unlit {
             rows,
             particles,
             fall,
+            self.portals.as_ref().map(|(volumes, chains)| Through {
+                volumes,
+                chains: *chains,
+            }),
             LightInputs {
                 lights: &self.lights,
                 zbins: &none.zbins,
@@ -444,6 +651,11 @@ impl Unlit {
 
 /// A square view of `fov` radians from `eye` toward -Z.
 fn camera_at(device: &wgpu::Device, eye: glam::Vec3, fov: f32) -> wgpu::Buffer {
+    camera_in(device, eye, fov, 0)
+}
+
+/// [`camera_at`] that sees one coordinate space: its slot plus one, 0 for all.
+fn camera_in(device: &wgpu::Device, eye: glam::Vec3, fov: f32, space: u32) -> wgpu::Buffer {
     let view = glam::Mat4::from_translation(-eye);
     let proj = helio_core::depth::perspective(fov, 1.0, 0.1);
     let camera = helio_core::GpuCameraUniforms {
@@ -452,6 +664,7 @@ fn camera_at(device: &wgpu::Device, eye: glam::Vec3, fov: f32) -> wgpu::Buffer {
         view_proj: (proj * view).to_cols_array(),
         position_near: eye.extend(0.1).to_array(),
         forward_far: [0.0, 0.0, -1.0, 100.0],
+        view_info: [0, 0, 0, space],
         ..Zeroable::zeroed()
     };
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -499,7 +712,7 @@ fn the_feedback_draws_what_has_an_image() {
     let args = &seen[4..];
     assert_eq!(&args[6..10], &[6, 65, 0, 0], "drawn: all but the loading");
     assert_eq!(&args[10..14], &[6, 40, 0, 0], "fed back: those with one");
-    let drawn = shading.sprites();
+    let drawn = shading.sprites(&camera);
     let sprites = player.read(&drawn.sprites);
     let words = crate::shade::SPRITE_BYTES as usize / 4;
     let mut listed = player.read(&drawn.textured);
@@ -512,6 +725,104 @@ fn the_feedback_draws_what_has_an_image() {
     listed.sort_unstable();
     listed.dedup();
     assert_eq!(listed.len(), 40, "each once");
+}
+
+/// A camera that sees one coordinate space, as one behind a portal does, draws the
+/// particles of that space alone. One without that limit draws all of them.
+#[test]
+fn a_camera_draws_the_particles_of_its_space() {
+    let Some(mut player) = Player::new(&[&[still()], &[still()]]) else {
+        return;
+    };
+    let placed = |bursts: [u32; 2]| {
+        let mut far_side = at(1, [0.0; 3], bursts[1]);
+        far_side.space = 3;
+        [at(0, [0.0; 3], bursts[0]), far_side]
+    };
+    player.step(&placed([0; 2]));
+    for (slot_plus_one, drawn) in [(0, 65), (1, 40), (4, 25), (2, 0)] {
+        let mut unlit = Unlit::new(&player.device, POOL);
+        let camera = camera_in(&player.device, glam::Vec3::Z * 10.0, 1.0, slot_plus_one);
+        player.step_then(&placed([40, 25]), |device, queue, cmds, rows, particles| {
+            unlit.record(device, queue, cmds, &camera, rows, particles, None);
+        });
+        assert_eq!(
+            player.alive().len(),
+            65,
+            "they go on where nobody sees them"
+        );
+        let seen = player.read(&unlit.shading.seen);
+        assert_eq!(seen[0], drawn, "a view of {slot_plus_one}");
+    }
+}
+
+/// Portals show the particles that what they show holds, each as a sprite more,
+/// seen from its chain's camera; a chain shows those of the space it leads to alone.
+#[test]
+fn portals_show_the_particles_beyond_them_as_well() {
+    // Chain 1 leads to space 0, chain 2 to space 1.
+    for space in [0, 1] {
+        portals_show_particles_of(space);
+    }
+}
+
+fn portals_show_particles_of(space: u32) {
+    let Some(mut player) = Player::new(&[&[still()], &[still()]]) else {
+        return;
+    };
+    let device = player.device.clone();
+    let mut unlit = Unlit::new(&device, 2 * POOL);
+    // The frame looks along -Z from 10 m; what is 100 m to its side shows
+    // through a chain that brings it in front of the eye.
+    let eye = glam::Vec3::Z * 10.0;
+    let camera = helio_core::GpuCameraUniforms::new(
+        glam::Mat4::from_translation(-eye),
+        helio_core::depth::perspective(1.0, 1.0, 0.1),
+        eye,
+        0.1,
+        1000.0,
+        0,
+        [0.0; 2],
+        glam::Mat4::IDENTITY,
+    );
+    let map = glam::DMat4::from_translation(glam::DVec3::X * -100.0);
+    let through = |space| helio_portal_api::view_through(&camera, map, map, space);
+    let views = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(&[camera, through(0), through(1), through(0)]),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    // All of space, but for the third chain, which starts beyond them.
+    let volume = |plane_count| helio_portal_api::GpuPortalVolume {
+        planes: [[0.0, 0.0, -1.0, -5.0]; helio_portal_api::PORTAL_VOLUME_PLANES],
+        plane_count,
+        ..Zeroable::zeroed()
+    };
+    let volumes = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(&[volume(0), volume(0), volume(1)]),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    unlit.portals = Some((volumes, 3));
+    let placed = |here, there| {
+        let mut beyond = at(1, [100.0, 0.0, 0.0], there);
+        beyond.space = space;
+        [at(0, [0.0; 3], here), beyond]
+    };
+    player.step(&placed(0, 0));
+    player.step_then(&placed(7, 12), |device, queue, cmds, rows, particles| {
+        unlit.record(device, queue, cmds, &views, rows, particles, None);
+    });
+    let count = player.read(&unlit.shading.seen)[0] as usize;
+    assert_eq!(count, 7 + 12, "each where it is seen, once");
+    let words = crate::shade::SPRITE_BYTES as usize / 4;
+    let sprites = player.read(&unlit.shading.sprites(&views).sprites);
+    for sprite in sprites.chunks(words).take(count) {
+        // WGSL `ParticleSprite::view`.
+        let is_there = f32::from_bits(sprite[0]) > 50.0;
+        let view = if is_there { space + 1 } else { 0 };
+        assert_eq!(sprite[15], view, "the view it is seen in");
+    }
 }
 
 /// What falls in one frame, seen from 1.7 m over the ground at the origin.
@@ -588,7 +899,7 @@ fn falls(
         unlit.record(device, queue, cmds, &camera, rows, particles, Some(fall));
     });
     let count = player.read(&unlit.shading.seen)[0] as usize;
-    let sprites = player.read(&unlit.shading.sprites().sprites);
+    let sprites = player.read(&unlit.shading.sprites(&camera).sprites);
     let words = crate::shade::SPRITE_BYTES as usize / 4;
     let half = |bits: u32| {
         let [a, b] = [bits & 0xffff, bits >> 16].map(|bits| half_to_f32(bits as u16));
@@ -620,6 +931,9 @@ fn shower() -> crate::fall::Falling {
         rain_takes: 1.07e-3,
         snow: 0.0,
         snow_takes: 0.0,
+        drop_colour: glam::Vec3::ONE,
+        drop_size: 1.0,
+        drop_speed: 1.0,
         liquid: None,
     }
 }
@@ -669,6 +983,9 @@ fn it_rains_on_a_roof_and_not_under_it() {
 #[test]
 fn it_rains_on_the_sea_and_not_in_it() {
     let sea = crate::fall::Falling {
+        drop_colour: glam::Vec3::ONE,
+        drop_size: 1.0,
+        drop_speed: 1.0,
         liquid: Some(-0.7),
         ..shower()
     };
@@ -1160,4 +1477,373 @@ fn a_jump_keeps_its_particles_when_the_budget_is_small() {
     let jumped = shown(&player);
     assert!((72..=74).contains(&jumped.len()), "{}", jumped.len());
     assert!(jumped.iter().all(|p| (p.1 - p.2).abs() < 1e-3));
+}
+
+/// Another level takes the rows of the one before: its particles are gone with
+/// it, all at once, the new ones start afresh, and with no level the pool is
+/// whole again.
+#[test]
+fn a_level_change_takes_its_particles_along() {
+    let mut steady = still();
+    steady.rate = 600.0;
+    let Some(mut player) = Player::new(&[&[steady], &[still()]]) else {
+        return;
+    };
+    let before = [at(0, [0.0; 3], 0), at(1, [3.0, 0.0, 0.0], 200)];
+    for _ in 0..30 {
+        player.step(&before);
+    }
+    assert!(player.alive().len() > 450, "{}", player.alive().len());
+
+    // The new level's components came by the same rows, after the old ones.
+    let next = |row, x, burst| ParticleInstanceRow {
+        generation: 2,
+        ..at(row, [x, 0.0, 0.0], burst)
+    };
+    player.step(&[next(0, 50.0, 0), next(1, 60.0, 30)]);
+    let alive = player.alive();
+    assert!(
+        alive.iter().all(|p| p.position[0] >= 50.0 && p.age <= DT),
+        "one of the old level's is left"
+    );
+    assert_eq!(player.alive_of(1), 30, "its own burst");
+    assert!((9..=11).contains(&player.alive_of(0)), "its rate afresh");
+
+    // No level at all (`alive` checks that every slot is free).
+    player.step(&[]);
+    assert!(player.alive().is_empty());
+}
+
+/// With the last component the pass gives the pool's memory back, and has it
+/// whole again when one comes.
+#[test]
+fn a_level_without_particles_holds_no_pool() {
+    let Some(player) = Player::new(&[&[still()]]) else {
+        return;
+    };
+    let (device, queue) = (&player.device, &player.queue);
+    let mut pass = crate::CoronaPass::new(
+        device,
+        queue,
+        crate::CoronaBuild {
+            format: wgpu::TextureFormat::Rgba16Float,
+            reactive: true,
+            traced: false,
+            settings: Default::default(),
+            falls: Default::default(),
+            is_sheltered: false,
+        },
+    );
+    let held = |pass: &crate::CoronaPass| {
+        let simulated = pass.simulation.result();
+        let sprites = pass.shading.sprites(&pass.no_rows);
+        simulated.particles.size() + simulated.live.size() + sprites.sprites.size()
+    };
+    pass.set_capacity(device, POOL, 0);
+    let playing = held(&pass);
+    assert!(playing > u64::from(POOL) * crate::sim::PARTICLE_BYTES);
+    helio_core::RenderPass::on_leave(&mut pass, device);
+    let left = held(&pass);
+    assert!(left < 1024, "{left} bytes are left of {playing}");
+    pass.set_capacity(device, POOL, 0);
+    assert_eq!(held(&pass), playing);
+}
+
+/// Components with emitters of every sort in one place, each starting,
+/// stopping, hiding, restarting, leaving and coming back as another all the
+/// time, in a pool too small for them: no slot is lost or used twice, nobody
+/// has more than it may, and no particle outlives who made it.
+#[test]
+fn effects_that_start_and_stop_all_the_time_lose_no_slot() {
+    const COMPONENTS: u32 = 48;
+    let mut sparks = still();
+    sparks.rate = 4000.0;
+    sparks.lifetime = 0.2;
+    sparks.lifetime_variation = 0.1;
+    sparks.flags = emitter_flags::COLLIDES;
+    sparks.velocity_variation = [6.0; 4];
+    sparks.additive = 1.0;
+    sparks.max_particles = 120;
+    let mut smoke = still();
+    smoke.rate = 300.0;
+    smoke.lifetime = 1.5;
+    smoke.lighting = 1.0;
+    smoke.flags = emitter_flags::FOLLOWS | emitter_flags::ORIENTED;
+    smoke.max_particles = 200;
+    let mut burst = still();
+    burst.lifetime = 0.4;
+    burst.duration = 0.1;
+    burst.set_bursts([(0.0, 90.0, 20.0), (0.05, 40.0, 0.0)]);
+    let kinds: [&[ParticleEmitterRow]; 4] = [
+        &[sparks, smoke, burst],
+        &[smoke],
+        &[burst, sparks],
+        &[sparks],
+    ];
+    let effects: Vec<_> = (0..COMPONENTS).map(|i| kinds[i as usize % 4]).collect();
+    let Some(mut player) = Player::new(&effects) else {
+        return;
+    };
+    player.colliders = vec![slab([0.0, -1.0, 0.0], [20.0, 0.5, 20.0])];
+    let mut unlit = Unlit::new(&player.device, POOL);
+    let camera = camera_at(&player.device, glam::Vec3::Z * 10.0, 1.0);
+    let mut chance = 0x2545_f491u32;
+    let mut one_in = |n: u32| {
+        chance ^= chance << 13;
+        chance ^= chance >> 17;
+        chance ^= chance << 5;
+        chance % n == 0
+    };
+    let mut components: Vec<_> = (0..COMPONENTS)
+        .map(|row| {
+            let mut component = at(row, [0.1 * (row % 7) as f32, 0.0, 0.0], 0);
+            component.textures = [7, crate::NO_TEXTURE, crate::PENDING_TEXTURE, 9, 0, 0, 0, 0];
+            component
+        })
+        .collect();
+    let mut fullest = 0;
+    for step in 0..200 {
+        for component in &mut components {
+            if one_in(5) {
+                component.flags ^= instance_flags::SPAWNING;
+            }
+            if one_in(7) {
+                component.flags ^= instance_flags::LIVE;
+            }
+            if one_in(9) {
+                component.hidden ^= 1;
+            }
+            component.restarts += u32::from(one_in(6));
+            component.generation += u32::from(one_in(20));
+            component.burst_total += 25 * u32::from(one_in(8));
+        }
+        // The join leaves out the disabled ones and closes the gaps.
+        let placed: Vec<_> = components
+            .iter()
+            .filter(|component| component.flags & instance_flags::LIVE != 0)
+            .copied()
+            .collect();
+        player.step_then(&placed, |device, queue, cmds, rows, particles| {
+            unlit.record(device, queue, cmds, &camera, rows, particles, None);
+        });
+        if step % 5 != 0 {
+            continue;
+        }
+        let alive = player.alive();
+        fullest = fullest.max(alive.len());
+        let mut of = std::collections::HashMap::<_, u32>::new();
+        for p in &alive {
+            let who = &components[p.owner as usize];
+            assert!(
+                who.flags & instance_flags::LIVE != 0 && who.hidden == 0,
+                "step {step}: a particle of one that is gone"
+            );
+            assert_eq!(p.tag >> 3, who.generation, "step {step}: another's");
+            *of.entry((p.owner, p.tag % 8)).or_default() += 1;
+        }
+        for ((owner, emitter), count) in of {
+            let most = effects[owner as usize][emitter as usize].max_particles;
+            assert!(count <= most, "step {step}: {count} of at most {most}");
+        }
+        let seen = player.read(&unlit.shading.seen);
+        assert!(seen[0] as usize <= alive.len() && seen[1] <= seen[0]);
+    }
+    assert_eq!(fullest, POOL as usize, "the pool was never full");
+    player.step(&[]);
+    assert!(player.alive().is_empty());
+}
+
+/// Sprites are behind what is nearer in the scene's depth, whatever wrote it
+/// there: opaque meshes and voxels alike. They write no depth, and mark the
+/// temporal mask where they show only.
+#[test]
+fn what_is_nearer_hides_the_particles_behind_it() {
+    use crate::draw::{DrawInputs, DrawTarget, SpriteDraw};
+    const SIDE: u32 = 64;
+    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+    let mut dense = still();
+    dense.shape = emitter_shapes::BOX;
+    dense.shape_size = [4.0, 4.0, 0.0, 0.0];
+    dense.size = 1.5;
+    dense.brightness = 1.0;
+    let mut only_light = dense;
+    only_light.additive = 1.0;
+    for (emitter, covers) in [(dense, true), (only_light, false)] {
+        let Some(mut player) = Player::new(&[&[emitter]]) else {
+            return;
+        };
+        let device = player.device.clone();
+        let queue = player.queue.clone();
+        let camera = camera_at(&device, glam::Vec3::Z * 10.0, 0.6);
+        let mut unlit = Unlit::new(&device, POOL);
+        let mut draw = SpriteDraw::new(
+            &device,
+            &queue,
+            DrawTarget::Scene {
+                format: FORMAT,
+                reactive: true,
+            },
+        );
+        let target = |format, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: SIDE,
+                    height: SIDE,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: usage | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        };
+        let copied = wgpu::TextureUsages::COPY_SRC;
+        let color = target(FORMAT, copied);
+        let mask = target(crate::REACTIVE_FORMAT, copied);
+        let depth = target(
+            wgpu::TextureFormat::Depth32Float,
+            copied | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let [color_view, mask_view, depth_view] =
+            [&color, &mask, &depth].map(|texture| texture.create_view(&Default::default()));
+
+        // A wall 5 m from the eye over the left half, one 15 m from it over
+        // the right; the particles are at 10 m.
+        let proj = helio_core::depth::perspective(0.6, 1.0, 0.1);
+        let at_depth = |metres: f32| {
+            let clip = proj * glam::Vec4::new(0.0, 0.0, -metres, 1.0);
+            clip.z / clip.w
+        };
+        let (near, far) = (at_depth(5.0), at_depth(15.0));
+        let walls = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(
+                format!(
+                    "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {{
+                        let p = vec2<f32>(f32(i % 2u) * 4.0 - 1.0, f32(i / 2u) * 4.0 - 1.0);
+                        return vec4<f32>(p, 0.0, 1.0);
+                    }}
+                    @fragment fn fs(@builtin(position) p: vec4<f32>) -> @builtin(frag_depth) f32 {{
+                        return select({far:?}, {near:?}, p.x < {}.0);
+                    }}",
+                    SIDE / 2
+                )
+                .into(),
+            ),
+        });
+        let walls = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &walls,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &walls,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let stand_in = helio_mats::MaterialStandIn::new(&device, &queue);
+
+        player.step(&[at(0, [0.0; 3], 0)]);
+        player.step_then(
+            &[at(0, [0.0; 3], 400)],
+            |device, queue, cmds, rows, particles| {
+                unlit.record(device, queue, cmds, &camera, rows, particles, None);
+                let mut pass = cmds.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(0.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&walls);
+                pass.draw(0..3, 0..1);
+                drop(pass);
+                let cleared = |view| {
+                    Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })
+                };
+                let mut pass = cmds.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[cleared(&color_view), cleared(&mask_view)],
+                    depth_stencil_attachment: Some(helio_mats::feedback::depth_attachment(
+                        &depth_view,
+                    )),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                draw.record(
+                    device,
+                    &mut pass,
+                    &unlit.shading.sprites(&camera),
+                    &DrawInputs {
+                        portals: None,
+                        depth: &depth_view,
+                        medium: None,
+                        textures: stand_in.textures(),
+                    },
+                );
+            },
+        );
+        let color = player.texels(&color, 8);
+        let mask = player.texels(&mask, 1);
+        let depth = player.texels(&depth, 4);
+        let half = |texel: &[u8], i: usize| {
+            half_to_f32(u16::from_le_bytes([texel[2 * i], texel[2 * i + 1]]))
+        };
+        let (mut shown, mut masked) = (0, 0);
+        for (i, texel) in color.chunks(8).enumerate() {
+            let behind = (i as u32 % SIDE) < SIDE / 2;
+            let (light, alpha) = (half(texel, 0), half(texel, 3));
+            if behind {
+                assert_eq!((light, alpha, mask[i]), (0.0, 0.0, 0), "pixel {i}");
+            } else {
+                shown += u32::from(light > 0.05);
+                masked += u32::from(mask[i] > 10);
+                assert!(covers || alpha == 0.0, "what only lights hides {alpha}");
+            }
+            let wall = if behind { near } else { far };
+            let at = f32::from_le_bytes(depth[4 * i..4 * i + 4].try_into().unwrap());
+            assert!((at - wall).abs() < 1e-6, "pixel {i}: a sprite wrote depth");
+        }
+        let half_the_frame = SIDE * SIDE / 2;
+        assert!(shown > half_the_frame * 9 / 10, "{shown} pixels show them");
+        assert!(masked > half_the_frame * 9 / 10, "{masked} pixels masked");
+    }
 }

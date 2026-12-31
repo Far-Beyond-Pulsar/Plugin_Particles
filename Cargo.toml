@@ -62,6 +62,8 @@ engine_state = { workspace = true }
 # Emitters on a planet (`tests/stand.rs`).
 pulsar_gravity = { workspace = true }
 pulsar_scene_model = { workspace = true }
+# What is said of too many emitters (`tests/limit.rs`).
+pulsar_findings = { workspace = true }
 pollster = { workspace = true }
 # The render graph node tests (`tests/graph_node.rs`).
 helio-graph-asset = { workspace = true }

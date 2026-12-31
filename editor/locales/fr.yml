@@ -19,6 +19,9 @@ Particles.Panel.Effect: Effet de particules
 Particles.Panel.Empty: Un effet joue ses émetteurs ensemble. Ajoutez-en un pour commencer.
 Particles.History.Toggle: Activer ou désactiver l'émetteur
 Particles.Panel.SearchProperties: "Rechercher des propriétés"
+Particles.Pool.Use: "Particules actives dans le niveau : %{live} sur %{capacity} (%{percent}% de la réserve)"
+Particles.Pool.Idle: "Aucun niveau ne joue de particules"
+Particles.Pool.Full: "La réserve de particules est pleine : les effets cessent d'émettre. Augmentez la réserve de particules dans les paramètres du projet, ou réduisez le maximum de particules des émetteurs."
 
 
 

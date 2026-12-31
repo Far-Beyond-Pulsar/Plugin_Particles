@@ -250,6 +250,11 @@ impl Simulation {
         )
     }
 
+    /// Particles the pool holds.
+    pub(crate) fn capacity(&self) -> u32 {
+        self.particles.capacity
+    }
+
     /// A pool of `capacity` particles, empty when that is another size.
     pub(crate) fn set_capacity(&mut self, device: &wgpu::Device, capacity: u32) {
         if self.particles.capacity != capacity {

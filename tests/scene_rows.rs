@@ -16,7 +16,8 @@ use helio_pass_corona::{
     NO_TEXTURE, PENDING_TEXTURE, ParticleEmitterRow, ParticleInstanceRow, instance_flags,
 };
 use helio_scene_join::{
-    BufferHandle, BufferKey, SceneBufferProjection, SceneDerivation, SceneDerivationContext,
+    BufferHandle, BufferKey, OBJECT_SPACE_KEY, SceneBufferProjection, SceneDerivation,
+    SceneDerivationContext,
 };
 use particles_component::ParticleEmitterComponent;
 use pulsar_scenedb::{Entity, SceneDb};
@@ -37,6 +38,9 @@ struct Join {
     queue: Arc<wgpu::Queue>,
     join: Box<dyn SceneDerivation>,
     world_origin: glam::DVec3,
+    /// The coordinate space of each object, as the hierarchy's resolve says it. None:
+    /// it says nothing.
+    spaces: Option<wgpu::Buffer>,
 }
 
 impl Join {
@@ -59,6 +63,15 @@ impl Join {
                 content_generation: 0,
             },
         );
+        if let Some(buffer) = &self.spaces {
+            let handle = BufferHandle {
+                buffer: buffer.clone(),
+                epoch: 1,
+                row_bytes: 4,
+                content_generation: 1,
+            };
+            inputs.insert(OBJECT_SPACE_KEY, handle);
+        }
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let output = self.join.derive(
             &SceneDerivationContext {
@@ -161,6 +174,7 @@ impl Scene {
         let join = Join {
             join: engine_backend::scene::environment_join(&device),
             world_origin: glam::DVec3::ZERO,
+            spaces: None,
             device,
             queue,
         };
@@ -232,6 +246,30 @@ fn components_are_placed_at_their_owners_under_their_own_identity() {
     assert_eq!(scene.placed().1.len(), 1);
     attachments::set_enabled(&mut scene.db.world, b, true);
     assert_eq!(who(&scene.placed().1[1]), who(&rows[1]));
+}
+
+/// A row says which coordinate space its owner is in, so a view of one of them leaves
+/// out the others. Nobody saying any, all are in the world.
+#[test]
+fn a_row_says_the_space_of_its_owner() {
+    use wgpu::util::DeviceExt;
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let (_, _) = scene.emitter(1.0, ParticleEmitterComponent::default());
+    let (far_side, _) = scene.emitter(2.0, ParticleEmitterComponent::default());
+    let spaces = |rows: Vec<ParticleInstanceRow>| rows.iter().map(|r| r.space).collect::<Vec<_>>();
+    assert_eq!(spaces(scene.placed().1), [0, 0]);
+
+    let mut of_objects = [0u32; 64];
+    of_objects[far_side.index() as usize] = 5;
+    let contents = wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(&of_objects),
+        usage: wgpu::BufferUsages::STORAGE,
+    };
+    scene.join.spaces = Some(scene.join.device.create_buffer_init(&contents));
+    assert_eq!(spaces(scene.placed().1), [0, 5]);
 }
 
 /// The rows are relative to the frame's origin, to the millimetre on a planet
@@ -365,4 +403,83 @@ fn an_effect_file_plays_all_its_emitters() {
     }
     let (out, rows) = resolve(&mut scene);
     assert_eq!(rates(&scene, &out, rows[0].row), [44.0]);
+}
+
+/// More components than are drawn at once: the first ones by their rows are
+/// placed and none more, and the next in line comes in when one goes.
+#[test]
+fn components_past_the_limit_wait_for_a_place() {
+    const MOST: usize = helio_pass_corona::MAX_PARTICLE_INSTANCES as usize;
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let all: Vec<_> = (0..MOST + 3)
+        .map(|i| scene.emitter(i as f64, ParticleEmitterComponent::default()))
+        .collect();
+    let (out, rows) = scene.placed();
+    assert_eq!(rows.len(), MOST);
+    let buffer: Vec<ParticleInstanceRow> = scene.join.read(&out, "corona_emitters");
+    assert_eq!(buffer.len(), MOST, "no row lies past those");
+    let xs = |rows: &[ParticleInstanceRow]| -> Vec<f32> {
+        rows.iter().map(|row| row.axes[0][3]).collect()
+    };
+    let wanted = |from: usize| -> Vec<f32> { (from..from + MOST).map(|i| i as f32).collect() };
+    assert_eq!(xs(&rows), wanted(0));
+
+    for (_, instance) in &all[..2] {
+        attachments::set_enabled(&mut scene.db.world, *instance, false);
+    }
+    assert_eq!(xs(&scene.placed().1), wanted(2));
+}
+
+/// Another level into the same world: nothing of the old one's stays placed,
+/// and its emitters' memory is there for the new one's.
+#[test]
+fn a_level_change_leaves_no_rows_behind() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let with_rate = |rate| ParticleEmitterComponent {
+        emit_rate: rate,
+        ..Default::default()
+    };
+    let mut pool = 0;
+    let mut before = Vec::new();
+    for level in 0..12 {
+        let objects: Vec<_> = (0..20)
+            .map(|i| {
+                scene
+                    .emitter(f64::from(i), with_rate((level * 20 + i) as f32))
+                    .0
+            })
+            .collect();
+        let (out, rows) = scene.placed();
+        assert_eq!(rows.len(), 20, "level {level}");
+        for row in &rows {
+            let rate = played(&scene.join, &out, row.row).1[0].rate;
+            assert_eq!(rate, (level * 20) as f32 + row.axes[0][3], "level {level}");
+        }
+        let who: Vec<_> = rows.iter().map(|row| (row.row, row.generation)).collect();
+        assert!(
+            who.iter().all(|one| !before.contains(one)),
+            "level {level}: taken for one of the old level's"
+        );
+        before = who;
+        let size = out
+            .get(BufferKey::of(
+                helio_pass_corona::PARTICLE_EMITTERS_BUFFER.name(),
+            ))
+            .expect("published")
+            .buffer
+            .size();
+        if level == 2 {
+            pool = size;
+        }
+        assert!(level < 2 || size == pool, "level {level}: {size} bytes");
+
+        for object in objects {
+            scene.db.world.despawn_tree(object);
+        }
+        assert!(scene.placed().1.is_empty(), "level {level}");
+    }
 }

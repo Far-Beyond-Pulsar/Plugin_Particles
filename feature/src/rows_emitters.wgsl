@@ -21,5 +21,5 @@ fn placement_write(row: u32, output: u32) {
     rows_out[output + INSTANCE_ROW_WORD] = row;
     rows_out[output + INSTANCE_ROW_WORD + 1u] = select(0u, generations[row], row < arrayLength(&generations));
     rows_out[output + INSTANCE_ROW_WORD + 2u] = select(0u, hidden[owner], owner < arrayLength(&hidden));
-    rows_out[output + INSTANCE_ROW_WORD + 3u] = 0u;
+    rows_out[output + INSTANCE_ROW_WORD + 3u] = owner_space(row);
 }
