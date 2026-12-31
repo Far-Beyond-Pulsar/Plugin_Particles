@@ -2,9 +2,9 @@
 
 use super::*;
 
-use helio_component::cooked_texture::TextureUse;
-use helio_component::texture_assets::{LoadedTexture, resident_slot_staged, texture_asset_id};
 use helio_pass_corona::{NO_TEXTURE, PENDING_TEXTURE, ParticleEmitterRow};
+use helio_textures::cooked_texture::TextureUse;
+use helio_textures::texture_assets::{LoadedTexture, resident_slot_staged, texture_asset_id};
 use pulsar_scenedb::gpu::GpuMirrorHandle;
 use pulsar_scenedb::{AssetDependency, AssetPayload, AssetView};
 use std::sync::Arc;
