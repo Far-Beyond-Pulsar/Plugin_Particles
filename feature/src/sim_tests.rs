@@ -568,13 +568,14 @@ fn a_camera_draws_the_particles_of_its_space() {
     for (slot_plus_one, drawn) in [(0, 65), (1, 40), (4, 25), (2, 0)] {
         let mut unlit = Unlit::new(&player.device, POOL);
         let camera = camera_in(&player.device, glam::Vec3::Z * 10.0, 1.0, slot_plus_one);
-        player.step_then(
-            &placed([40, 25]),
-            |device, queue, cmds, rows, particles| {
-                unlit.record(device, queue, cmds, &camera, rows, particles, None);
-            },
+        player.step_then(&placed([40, 25]), |device, queue, cmds, rows, particles| {
+            unlit.record(device, queue, cmds, &camera, rows, particles, None);
+        });
+        assert_eq!(
+            player.alive().len(),
+            65,
+            "they go on where nobody sees them"
         );
-        assert_eq!(player.alive().len(), 65, "they go on where nobody sees them");
         let seen = player.read(&unlit.shading.seen);
         assert_eq!(seen[0], drawn, "a view of {slot_plus_one}");
     }

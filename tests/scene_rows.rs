@@ -16,7 +16,8 @@ use helio_pass_corona::{
     NO_TEXTURE, PENDING_TEXTURE, ParticleEmitterRow, ParticleInstanceRow, instance_flags,
 };
 use helio_scene_join::{
-    BufferHandle, BufferKey, OBJECT_SPACE_KEY, SceneBufferProjection, SceneDerivation, SceneDerivationContext,
+    BufferHandle, BufferKey, OBJECT_SPACE_KEY, SceneBufferProjection, SceneDerivation,
+    SceneDerivationContext,
 };
 use particles_component::ParticleEmitterComponent;
 use pulsar_scenedb::{Entity, SceneDb};
