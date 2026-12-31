@@ -161,9 +161,11 @@ fn read_length(asset: &str) -> Read {
     }
     known.insert(asset.to_string(), Read::Reading);
     let asset = asset.to_string();
+    let ends = Unread(asset.clone());
     helio_tasks::submit(
         helio_tasks::JobSpec::new("Read a particle effect's length").owner("particles"),
         move |_| {
+            let _ends = ends;
             let length = crate::effect::read_effect(&asset)
                 .map_err(|error| tracing::warn!("{error}"))
                 .ok()
@@ -174,6 +176,19 @@ fn read_length(asset: &str) -> Read {
         },
     );
     Read::Reading
+}
+
+/// Held by the job that reads a length: dropped with the length still unread (the job
+/// panicked, or never ran), it says there is none, as for a file that cannot be read.
+struct Unread(String);
+
+impl Drop for Unread {
+    fn drop(&mut self) {
+        if let Some(read @ Read::Reading) = lengths().get_or_insert_default().get_mut(&self.0) {
+            tracing::warn!("particles: the length of {} was not read", self.0);
+            *read = Read::Done(None);
+        }
+    }
 }
 
 /// Forgets what was read, for a changed file.
@@ -252,6 +267,16 @@ mod tests {
             },
         );
         object
+    }
+
+    #[test]
+    fn a_dead_length_read_ends_as_an_unreadable_file() {
+        let asset = "fx/lost.particles";
+        lengths()
+            .get_or_insert_default()
+            .insert(asset.into(), Read::Reading);
+        drop(Unread(asset.into()));
+        assert!(matches!(read_length(asset), Read::Done(None)));
     }
 
     #[test]
