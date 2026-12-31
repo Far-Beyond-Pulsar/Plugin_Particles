@@ -45,6 +45,7 @@ pub mod feature;
 #[cfg(feature = "gpu")]
 mod feedback;
 mod gpu_types;
+mod pool_use;
 #[cfg(feature = "gpu")]
 pub mod scene_rows;
 #[cfg(feature = "gpu")]
@@ -64,6 +65,7 @@ pub use feature::CoronaFeature;
 #[cfg(feature = "gpu")]
 pub use feedback::ParticleFeedbackPass;
 pub use gpu_types::*;
+pub use pool_use::{latest as pool_use, report as report_pool_use, PoolUse};
 #[cfg(feature = "gpu")]
 pub use settings::{ParticleSettings, PARTICLES};
 pub use sheet::{SHEET_COLUMNS, SHEET_ROWS, SPRITES};
@@ -234,6 +236,7 @@ pub struct CoronaPass {
     draw: SpriteDraw,
     /// What the texture feedback pass draws.
     shared: SharedSprites,
+    counts: pool_use::PoolReadback,
     textures: helio_mats::MaterialStandIn,
     joining: Joining,
     /// A component is placed.
@@ -300,6 +303,7 @@ impl CoronaPass {
                 },
             ),
             shared: SharedSprites::default(),
+            counts: Default::default(),
             textures: helio_mats::MaterialStandIn::new(device, queue),
             joining: Joining::Unasked,
             holds: false,
@@ -342,6 +346,9 @@ impl CoronaPass {
             ctx.begin_gpu_scope(&mut cmds, "Particles: simulate");
             self.simulation.step(device, queue, &mut cmds, rows, step);
             ctx.end_gpu_scope(&mut cmds, "Particles: simulate");
+            let pool = self.simulation.result().pool;
+            self.counts
+                .copy(device, &mut cmds, pool, self.simulation.capacity());
         }
         self.pending_shift = glam::DVec3::ZERO;
 
@@ -555,6 +562,7 @@ impl RenderPass for CoronaPass {
         self.set_capacity(device, 1, 0);
         self.falling = None;
         self.shared.publish(None);
+        self.counts.clear();
     }
 
     fn declare_frame_demands(
@@ -568,6 +576,11 @@ impl RenderPass for CoronaPass {
     }
 
     fn prepare(&mut self, ctx: &PrepareContext) -> HelioResult<()> {
+        // A host's device is maintained by its own submits.
+        if ctx.owns_device {
+            ctx.device.poll(wgpu::PollType::Poll).ok();
+        }
+        self.counts.harvest();
         let falling = ctx.try_value(self.io.falling);
         let eye = glam::Vec4::from(ctx.camera_data.position_near).truncate();
         self.falling = self.fall.step(
