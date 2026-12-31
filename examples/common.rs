@@ -437,6 +437,6 @@ pub struct PlacedParticles {
     #[gpu]
     pub hidden: u32,
     #[gpu]
-    pub _pad: u32,
+    pub space: u32,
 }
-same_layout!(PlacedParticles, helio_pass_corona::ParticleInstanceRow, helio_pass_corona::CORONA_EMITTERS, "corona_emitters"; flags, burst_total, restarts, size_scale, tint, textures, up, play, axes, row, generation, hidden, _pad);
+same_layout!(PlacedParticles, helio_pass_corona::ParticleInstanceRow, helio_pass_corona::CORONA_EMITTERS, "corona_emitters"; flags, burst_total, restarts, size_scale, tint, textures, up, play, axes, row, generation, hidden, space);

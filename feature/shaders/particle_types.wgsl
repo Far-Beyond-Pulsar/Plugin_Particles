@@ -56,7 +56,8 @@ struct ParticleInstance {
     row: u32,
     generation: u32,
     hidden: u32,
-    _pad: u32,
+    // The coordinate space of its owner (0: the world).
+    space: u32,
 }
 
 // One emitter of an effect (`gpu_types::ParticleEmitterRow`).

@@ -476,6 +476,11 @@ impl Unlit {
 
 /// A square view of `fov` radians from `eye` toward -Z.
 fn camera_at(device: &wgpu::Device, eye: glam::Vec3, fov: f32) -> wgpu::Buffer {
+    camera_in(device, eye, fov, 0)
+}
+
+/// [`camera_at`] that sees one coordinate space: its slot plus one, 0 for all.
+fn camera_in(device: &wgpu::Device, eye: glam::Vec3, fov: f32, space: u32) -> wgpu::Buffer {
     let view = glam::Mat4::from_translation(-eye);
     let proj = helio_core::depth::perspective(fov, 1.0, 0.1);
     let camera = helio_core::GpuCameraUniforms {
@@ -484,6 +489,7 @@ fn camera_at(device: &wgpu::Device, eye: glam::Vec3, fov: f32) -> wgpu::Buffer {
         view_proj: (proj * view).to_cols_array(),
         position_near: eye.extend(0.1).to_array(),
         forward_far: [0.0, 0.0, -1.0, 100.0],
+        view_info: [0, 0, 0, space],
         ..Zeroable::zeroed()
     };
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -544,6 +550,35 @@ fn the_feedback_draws_what_has_an_image() {
     listed.sort_unstable();
     listed.dedup();
     assert_eq!(listed.len(), 40, "each once");
+}
+
+/// A camera that sees one coordinate space, as one behind a portal does, draws the
+/// particles of that space alone. One without that limit draws all of them.
+#[test]
+fn a_camera_draws_the_particles_of_its_space() {
+    let Some(mut player) = Player::new(&[&[still()], &[still()]]) else {
+        return;
+    };
+    let placed = |bursts: [u32; 2]| {
+        let mut far_side = at(1, [0.0; 3], bursts[1]);
+        far_side.space = 3;
+        [at(0, [0.0; 3], bursts[0]), far_side]
+    };
+    player.step(&placed([0; 2]));
+    for (slot_plus_one, drawn) in [(0, 65), (1, 40), (4, 25), (2, 0)] {
+        let mut unlit = Unlit::new(&player.device, POOL);
+        let camera = camera_in(&player.device, glam::Vec3::Z * 10.0, 1.0, slot_plus_one);
+        player.step_then(&placed([40, 25]), |device, queue, cmds, rows, particles| {
+            unlit.record(device, queue, cmds, &camera, rows, particles, None);
+        });
+        assert_eq!(
+            player.alive().len(),
+            65,
+            "they go on where nobody sees them"
+        );
+        let seen = player.read(&unlit.shading.seen);
+        assert_eq!(seen[0], drawn, "a view of {slot_plus_one}");
+    }
 }
 
 /// What falls in one frame, seen from 1.7 m over the ground at the origin.

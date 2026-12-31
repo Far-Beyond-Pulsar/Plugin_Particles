@@ -110,6 +110,7 @@ fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
     // Spawned by a jump past its own life: the next step frees it.
     if p.age >= p.lifetime { return; }
     let instance = instances[links[p.owner].packed];
+    if !helio_camera_sees_space(cameras[0], instance.space) { return; }
     let which = p.tag & (EFFECT_EMITTERS - 1u);
     let e = emitters[effects[p.owner].x + which];
     let life = clamp(p.age / max(p.lifetime, 1e-6), 0.0, 1.0);
