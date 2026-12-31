@@ -5,7 +5,8 @@
 //! `CORONA_SCENE` picks another scene, for the render regression cases
 //! (`regression/cases.toml`): `effects` without the fountain, `fountains:<n>`
 //! that many fountains and nothing else, `inside_smoke` the camera among
-//! nine smoke columns (large particles over the whole frame). `HELIO_WINDOW_WIDTH` and
+//! nine smoke columns (large particles over the whole frame), `stress` 36 of the
+//! effects in one heap that start and stop all the time. `HELIO_WINDOW_WIDTH` and
 //! `HELIO_WINDOW_HEIGHT` set the window's size in pixels. Captured with
 //! `HELIO_CAPTURE` it runs at a fixed step, the camera still.
 //!
@@ -40,6 +41,8 @@ const FLY_SPEED: f32 = 5.0;
 const DRAG: f32 = 8.0;
 /// The explosion plays again after this many seconds of the frame clock.
 const EXPLOSION_EVERY: f64 = 6.0;
+/// Effects of [`Scene::Stress`].
+const STRESSED: usize = 36;
 
 // ── scenes ────────────────────────────────────────────────────────────────────
 
@@ -54,6 +57,9 @@ enum Scene {
     Fountains(u32),
     /// The camera in the smoke, for the cost of large ones.
     InsideSmoke,
+    /// The example effects in one heap, each starting and stopping again and
+    /// again, for what overlaps and changes all the time.
+    Stress,
 }
 
 impl Scene {
@@ -67,6 +73,7 @@ impl Scene {
             }
             None if name == "effects" => Self::Effects,
             None if name == "inside_smoke" => Self::InsideSmoke,
+            None if name == "stress" => Self::Stress,
             _ => panic!("CORONA_SCENE: no scene `{name}`"),
         }
     }
@@ -78,6 +85,7 @@ impl Scene {
             Self::Effects => (Vec3::new(0.0, 1.6, 9.0), -0.06),
             Self::Fountains(_) => (Vec3::new(0.0, 5.0, 14.0), -0.1),
             Self::InsideSmoke => (Vec3::new(0.0, 2.2, 1.2), 0.0),
+            Self::Stress => (Vec3::new(0.0, 1.6, 7.0), -0.06),
         }
     }
 }
@@ -114,6 +122,9 @@ struct AppState {
     // setup) for the lifetime of the app.
     scene_db: pulsar_scenedb::SceneDb,
     explosion: Option<pulsar_scenedb::Entity>,
+    /// What [`Scene::Stress`] starts and stops, and the frames it has.
+    stressed: Vec<pulsar_scenedb::Entity>,
+    frames: u32,
     /// The frame clock when the explosion last started.
     exploded: f64,
 }
@@ -262,6 +273,7 @@ impl ApplicationHandler for App {
 
         let world = &mut scene_db.world;
         let mut explosion = None;
+        let mut stressed = Vec::new();
         match scene {
             Scene::All | Scene::Effects => {
                 for (x, text) in [
@@ -295,6 +307,23 @@ impl ApplicationHandler for App {
                     common::spawn_effect(world, at, &smoke);
                 }
             }
+            Scene::Stress => {
+                let effects = [
+                    include_str!("../examples_assets/Fire.particles"),
+                    include_str!("../examples_assets/Smoke.particles"),
+                    include_str!("../examples_assets/Sparks.particles"),
+                    include_str!("../examples_assets/Explosion.particles"),
+                ]
+                .map(shipped);
+                for i in 0..STRESSED {
+                    let at = [
+                        (i % 6) as f32 * 0.5 - 1.25,
+                        -0.45,
+                        (i / 6) as f32 * 0.5 - 1.25,
+                    ];
+                    stressed.push(common::spawn_effect(world, at, &effects[i % 4]));
+                }
+            }
         }
         let (cam_pos, pitch) = scene.camera();
 
@@ -315,6 +344,8 @@ impl ApplicationHandler for App {
             mouse_delta: (0.0, 0.0),
             scene_db,
             explosion,
+            stressed,
+            frames: 0,
             exploded: 0.0,
         });
     }
@@ -451,6 +482,16 @@ impl ApplicationHandler for App {
                     if clock - state.exploded >= EXPLOSION_EVERY {
                         state.exploded = clock;
                         common::restart_effect(&mut state.scene_db.world, explosion);
+                    }
+                }
+
+                state.frames += 1;
+                for (i, &effect) in state.stressed.iter().enumerate() {
+                    // Each at a pace of its own: some change every other frame.
+                    let every = 2 + i as u32 % 11;
+                    if state.frames % every == 0 {
+                        let on = state.frames / every % 2 == 0;
+                        common::play_effect(&mut state.scene_db.world, effect, on);
                     }
                 }
 

@@ -21,7 +21,7 @@ use ui::{
 };
 use ui_common::document_io;
 use ui_common::inspector_model::{CardDesc, PropDesc};
-use ui_common::{Inspector, InspectorRow, PropertyStateManager, render_property_row_runtime};
+use ui_common::{Inspector, InspectorRow, PropertyStateManager, render_limited_property_row};
 
 use crate::document::{EffectDocument, ListAction};
 
@@ -279,7 +279,7 @@ impl ParticleEffectEditor {
             None => {
                 let value = (property.getter)(emitter);
                 let this = cx.weak_entity();
-                render_property_row_runtime(
+                render_limited_property_row(
                     &mut self.editors,
                     "particle-emitter",
                     CARD,
@@ -287,6 +287,7 @@ impl ParticleEffectEditor {
                     &property.display_name,
                     property.name,
                     property.type_info,
+                    property.limits,
                     value.as_ref(),
                     Arc::new(
                         move |value: Box<dyn Any + Send>, _: &mut Window, cx: &mut App| {
