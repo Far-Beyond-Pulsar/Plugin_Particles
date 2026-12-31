@@ -253,11 +253,34 @@ pub struct CoronaPass {
     /// Seconds of the frame, and in all.
     dt: f32,
     time: f32,
-    /// The world origin the live particles' positions are relative to, and
-    /// how far the frame's moved from it that no step has applied yet. Moves
-    /// gather while the pass is idle, so a particle never misses one.
+    origin: OriginShift,
+}
+
+/// The world origin the live particles' positions are relative to, and how far
+/// the frame's moved from it that no step has applied yet. Moves gather while
+/// the pass is idle, so a particle never misses one.
+#[derive(Default)]
+struct OriginShift {
     origin: glam::DVec3,
-    pending_shift: glam::DVec3,
+    pending: glam::DVec3,
+}
+
+impl OriginShift {
+    /// The frame's origin is `origin`.
+    fn follow(&mut self, origin: glam::DVec3) {
+        self.pending += origin - self.origin;
+        self.origin = origin;
+    }
+
+    /// What the next step takes off every position.
+    fn pending(&self) -> [f32; 3] {
+        self.pending.as_vec3().to_array()
+    }
+
+    /// A step took it off.
+    fn applied(&mut self) {
+        self.pending = glam::DVec3::ZERO;
+    }
 }
 
 /// What a frame graph gives the pass when it is built.
@@ -319,8 +342,7 @@ impl CoronaPass {
             ),
             dt: 0.0,
             time: 0.0,
-            origin: glam::DVec3::ZERO,
-            pending_shift: glam::DVec3::ZERO,
+            origin: OriginShift::default(),
         }
     }
 
@@ -336,7 +358,7 @@ impl CoronaPass {
         let camera = ctx.camera;
         let step = SimFrame {
             dt: self.dt,
-            origin_shift: self.pending_shift.as_vec3().to_array(),
+            origin_shift: self.origin.pending(),
             time: self.time,
             catch_up: self.settings.catch_up_steps,
             ..bytemuck::Zeroable::zeroed()
@@ -349,8 +371,8 @@ impl CoronaPass {
             let pool = self.simulation.result().pool;
             self.counts
                 .copy(device, &mut cmds, pool, self.simulation.capacity());
+            self.origin.applied();
         }
-        self.pending_shift = glam::DVec3::ZERO;
 
         let shelter = ctx.buffer(self.io.shelter);
         let shelter_map = ctx.view(self.io.shelter_map);
@@ -601,8 +623,7 @@ impl RenderPass for CoronaPass {
         // The host-driven frame clock: particles freeze with it.
         self.dt = ctx.time_delta;
         self.time += ctx.time_delta;
-        self.pending_shift += ctx.world_origin - self.origin;
-        self.origin = ctx.world_origin;
+        self.origin.follow(ctx.world_origin);
         Ok(())
     }
 
