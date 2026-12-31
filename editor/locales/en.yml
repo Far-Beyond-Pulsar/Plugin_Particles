@@ -20,6 +20,9 @@ Particles.Panel.Empty: An effect plays its emitters together. Add one to start.
 Particles.History.Toggle: Turn emitter on or off
 Particles.History.Replace: Replace effect
 Particles.Panel.SearchProperties: "Search properties"
+Particles.Pool.Use: "Live particles in the level: %{live} of %{capacity} (%{percent}% of the pool)"
+Particles.Pool.Idle: "No level is playing particles"
+Particles.Pool.Full: "The particle pool is full, so effects stop emitting. Raise Particle Pool in the project settings, or lower emitters' Max Particles."
 
 
 

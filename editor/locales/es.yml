@@ -20,6 +20,9 @@ Particles.Panel.Empty: Un efecto reproduce sus emisores a la vez. Añade uno par
 Particles.History.Toggle: Activar o desactivar emisor
 Particles.History.Replace: Reemplazar el efecto
 Particles.Panel.SearchProperties: "Buscar propiedades"
+Particles.Pool.Use: "Partículas vivas en el nivel: %{live} de %{capacity} (%{percent}% de la reserva)"
+Particles.Pool.Idle: "Ningún nivel está reproduciendo partículas"
+Particles.Pool.Full: "La reserva de partículas está llena, así que los efectos dejan de emitir. Aumenta la reserva de partículas en los ajustes del proyecto o reduce el máximo de partículas de los emisores."
 
 
 

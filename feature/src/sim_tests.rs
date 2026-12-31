@@ -342,8 +342,15 @@ fn emitters_share_the_pool() {
         "half a second of 250 a second: {steady}"
     );
 
+    let counts = |player: &Player| {
+        let header = player.read(player.sim.result().pool);
+        crate::pool_use::counts(&header)
+    };
+    assert!(!counts(&player).1, "room to spare");
+
     // More than there is: it gets what is free.
     player.step(&[playing, at(1, [0.0; 3], POOL * 2)]);
+    assert_eq!(counts(&player), (POOL, true), "the pool ran out");
     let taken = player.alive();
     assert_eq!(taken.len(), POOL as usize);
     // Gone, its slots are free again (`alive` checks the counts).

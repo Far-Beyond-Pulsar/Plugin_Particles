@@ -20,6 +20,9 @@ Particles.Panel.Empty: Ein Effekt spielt seine Emitter gemeinsam ab. Füge einen
 Particles.History.Toggle: Emitter ein- oder ausschalten
 Particles.History.Replace: Effekt ersetzen
 Particles.Panel.SearchProperties: "Eigenschaften suchen"
+Particles.Pool.Use: "Lebende Partikel im Level: %{live} von %{capacity} (%{percent}% des Pools)"
+Particles.Pool.Idle: "Kein Level spielt Partikel ab"
+Particles.Pool.Full: "Der Partikelpool ist voll, daher stoßen Effekte nichts mehr aus. Erhöhe den Partikelpool in den Projekteinstellungen oder senke die maximale Partikelzahl der Emitter."
 
 
 

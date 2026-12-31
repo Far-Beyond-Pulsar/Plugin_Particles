@@ -20,6 +20,9 @@ Particles.Panel.Empty: 效果会同时播放其所有发射器。请先添加一
 Particles.History.Toggle: 启用或停用发射器
 Particles.History.Replace: 替换效果
 Particles.Panel.SearchProperties: "搜索属性"
+Particles.Pool.Use: "关卡中存活的粒子：%{live} / %{capacity}（粒子池的 %{percent}%）"
+Particles.Pool.Idle: "没有关卡正在播放粒子"
+Particles.Pool.Full: "粒子池已满，特效停止发射。请在项目设置中增大粒子池，或降低发射器的最大粒子数。"
 
 
 

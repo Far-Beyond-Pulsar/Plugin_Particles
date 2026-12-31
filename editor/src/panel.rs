@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use helio_pass_corona::{PoolUse, pool_use};
 use particles_component::effect::ParticleEffect;
 use particles_component::emitter::{ParticleEmitter, ParticleEmitterShape};
 use plugin_editor_api::{EditsAsset, OpenAssetState, Redo, Undo, UndoService, track_asset};
@@ -16,7 +17,8 @@ use ui::button::{Button, ButtonVariants as _};
 use ui::collab::{ModelShare, SharedModel, share_model};
 use ui::dock::{Panel, PanelEvent};
 use ui::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
+    v_flex,
 };
 use ui_common::document_io;
 use ui_common::inspector_model::{CardDesc, PropDesc};
@@ -36,6 +38,8 @@ pub struct ParticleEffectEditor {
     inspector: Inspector<Self>,
     editors: PropertyStateManager,
     focus: FocusHandle,
+    /// The particle pool of the level playing, as last seen.
+    pool: Option<PoolUse>,
     _share: ModelShare,
     /// Reads the file once; the effect is not shown until it has.
     _load: Task<()>,
@@ -132,11 +136,25 @@ impl ParticleEffectEditor {
             ),
             editors,
             focus: cx.focus_handle(),
+            pool: pool_use(),
             _share: share_model(&["emitters/**"], window, cx),
             _load: load,
         };
         editor.lay_out();
+        // The counts change without the panel hearing of it.
+        ui_common::frame_pump::spawn_frame_pump(&cx.entity(), window, |editor, _, cx| {
+            editor.look_at_pool(cx);
+        });
         editor
+    }
+
+    /// Shows the particle pool as it is now, where that is another than shown.
+    pub(crate) fn look_at_pool(&mut self, cx: &mut Context<Self>) {
+        let pool = pool_use();
+        if self.pool != pool {
+            self.pool = pool;
+            cx.notify();
+        }
     }
 
     pub fn document(&self) -> &EffectDocument {
@@ -390,6 +408,39 @@ impl ParticleEffectEditor {
         )
     }
 
+    /// A warning while the pool has no room for every particle asked for.
+    fn pool_full(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        self.pool.filter(|pool| pool.full).map(|_| {
+            ui_common::chrome::banner(cx.theme().warning)
+                .debug_selector(|| "particle-pool-full".to_owned())
+                .child(Icon::new(IconName::TriangleAlert).xsmall())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .child(t!("Particles.Pool.Full").to_string()),
+                )
+        })
+    }
+
+    /// How many particles are alive, of every effect, and of how many.
+    fn pool_line(&self, cx: &App) -> impl IntoElement + use<> {
+        let text = match self.pool {
+            Some(pool) => t!(
+                "Particles.Pool.Use",
+                live = pool.live,
+                capacity = pool.capacity,
+                percent = u64::from(pool.live) * 100 / u64::from(pool.capacity.max(1))
+            ),
+            None => t!("Particles.Pool.Idle"),
+        };
+        ui_common::chrome::status_bar(cx)
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(text.to_string())
+    }
+
     fn list_button(
         &self,
         action: ListAction,
@@ -605,6 +656,7 @@ impl Render for ParticleEffectEditor {
             }))
             .child(self.toolbar(cx))
             .children(self.problem(cx))
+            .children(self.pool_full(cx))
             .child(
                 h_flex()
                     .flex_1()
@@ -614,6 +666,7 @@ impl Render for ParticleEffectEditor {
                     .child(self.emitter_list(cx))
                     .child(div().flex_1().min_w_0().h_full().child(properties)),
             )
+            .child(self.pool_line(cx))
             .into_any_element()
     }
 }

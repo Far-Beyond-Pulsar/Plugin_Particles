@@ -5,7 +5,9 @@
 //! The panel shows an effect's emitters in a list and the chosen one's
 //! properties in the editor's shared inspector. It draws no preview of its
 //! own: a saved effect reloads in every open scene that plays it, so the
-//! level's viewport is the preview.
+//! level's viewport is the preview. Under the properties it says how many
+//! particles the level has alive and warns when the pool ran out
+//! (`helio_pass_corona::pool_use`).
 
 rust_i18n::i18n!("locales", fallback = "en");
 
