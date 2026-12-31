@@ -340,7 +340,6 @@ macro_rules! json_value {
         }
 
         #[pulsar_reflection::pulsar_type(serialize_json_with = $write, deserialize_json_with = $read)]
-        #[allow(dead_code)]
         type $registered = $ty;
     };
 }

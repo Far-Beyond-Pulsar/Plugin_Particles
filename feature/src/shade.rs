@@ -387,7 +387,7 @@ impl Shading {
 
     /// Shades the live particles and what falls, and lights and orders those in
     /// view.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn record(
         &mut self,
         device: &wgpu::Device,
