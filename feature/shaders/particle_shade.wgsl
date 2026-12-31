@@ -1,12 +1,14 @@
 //!use helio_prelude
 //!use particle_types
+//!use portal_chain
 //!use frame_wind
 //!use frame_shelter
 //!use particle_fall
 
 // The live particles as sprites ready to draw: each one's size, colour and
 // picture at its age, those the view does not see left out, with the key that
-// sorts them back to front.
+// sorts them back to front. Those a portal shows are sprites of their own, seen
+// from its chain's camera (`cs_shade_through`), after the frame's.
 
 struct Seen {
     count: atomic<u32>,
@@ -19,7 +21,7 @@ struct Seen {
     args: array<u32, 16>,
 }
 
-@group(0) @binding(0) var<storage, read> cameras: array<Camera, 2>;
+@group(0) @binding(0) var<storage, read> cameras: array<Camera>;
 @group(0) @binding(1) var<storage, read> instances: array<ParticleInstance>;
 @group(0) @binding(2) var<storage, read> effects: array<vec2<u32>>;
 @group(0) @binding(3) var<storage, read> emitters: array<ParticleEmitter>;
@@ -37,6 +39,10 @@ struct Seen {
 // The sprites with an image of the project's, in no order: all the texture
 // feedback draws.
 @group(0) @binding(13) var<storage, read_write> textured: array<u32>;
+
+// What each live portal chain can show, and how many there are.
+@group(0) @binding(14) var<storage, read> volumes: array<GpuPortalVolume>;
+@group(0) @binding(15) var<uniform> chain_count: vec4<u32>;
 
 const POOL_LIVE_WORD: u32 = 1u;
 // `helio_core::radix_sort::RADIX_SORT_BLOCK`.
@@ -78,7 +84,7 @@ fn color_at(e: ParticleEmitter, life: f32) -> vec4<f32> {
 
 // Whether a ball reaches into the view (its near plane and its four sides).
 fn in_view(center: vec3<f32>, radius: f32) -> bool {
-    let vp = cameras[0].view_proj;
+    let vp = cameras[helio_view].view_proj;
     let x = vec4<f32>(vp[0].x, vp[1].x, vp[2].x, vp[3].x);
     let y = vec4<f32>(vp[0].y, vp[1].y, vp[2].y, vp[3].y);
     let w = vec4<f32>(vp[0].w, vp[1].w, vp[2].w, vp[3].w);
@@ -87,30 +93,35 @@ fn in_view(center: vec3<f32>, radius: f32) -> bool {
     for (var i = 0u; i < 4u; i++) {
         if dot(sides[i], p) < -radius * length(sides[i].xyz) { return false; }
     }
-    return dot(center - cameras[0].position_near.xyz, normalize(cameras[0].forward_far.xyz)) > -radius;
+    return dot(center - cameras[helio_view].position_near.xyz, normalize(cameras[helio_view].forward_far.xyz)) > -radius;
 }
 
-// Adds a sprite that is in view.
+// Adds a sprite that is in view, while there is room for it.
 fn add_sprite(s: ParticleSprite) {
     let slot = atomicAdd(&seen.count, 1u);
+    if slot >= arrayLength(&sprites) { return; }
     sprites[slot] = s;
     if s.texture != NO_TEXTURE {
         textured[atomicAdd(&seen.textured_count, 1u)] = slot;
     }
     // Farthest first: positive floats order as their bits do.
-    let depth = max(dot(s.position - cameras[0].position_near.xyz, normalize(cameras[0].forward_far.xyz)), 0.0);
+    let depth = max(dot(s.position - cameras[helio_view].position_near.xyz, normalize(cameras[helio_view].forward_far.xyz)), 0.0);
     keys[slot] = 0xffffffffu - bitcast<u32>(depth);
     order[slot] = slot;
 }
 
-@compute @workgroup_size(64)
-fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
-    if id.x >= pool_counts[POOL_LIVE_WORD] { return; }
-    let p = particles[live[id.x]];
+// The coordinate space that particle `index` of the live is in.
+fn space_of(index: u32) -> u32 {
+    return instances[links[particles[live[index]].owner].packed].space;
+}
+
+// Particle `index` of the live as a sprite; one without a size shows nothing.
+fn shaded(index: u32) -> ParticleSprite {
+    var s: ParticleSprite;
+    let p = particles[live[index]];
     // Spawned by a jump past its own life: the next step frees it.
-    if p.age >= p.lifetime { return; }
+    if p.age >= p.lifetime { return s; }
     let instance = instances[links[p.owner].packed];
-    if !helio_camera_sees_space(cameras[0], instance.space) { return; }
     let which = p.tag & (EFFECT_EMITTERS - 1u);
     let e = emitters[effects[p.owner].x + which];
     let life = clamp(p.age / max(p.lifetime, 1e-6), 0.0, 1.0);
@@ -121,8 +132,8 @@ fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
     let speed = length(p.velocity);
     let along = speed * e.stretch;
     let half_size = vec2<f32>(width, width + along) * 0.5;
-    if instance.textures[which] == PENDING_TEXTURE { return; }
-    if width <= 0.0 || color.a <= 0.0 || !in_view(p.position, length(half_size)) { return; }
+    if instance.textures[which] == PENDING_TEXTURE { return s; }
+    if width <= 0.0 || color.a <= 0.0 { return s; }
 
     // The picture: a sheet of its image's frames, or of the built-in sprites.
     var columns = clamp(e.flipbook_columns, 1u, 255u);
@@ -142,7 +153,6 @@ fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
         next = min(frame + 1u, frames - 1u);
     }
 
-    var s: ParticleSprite;
     s.position = p.position;
     s.rotation = e.rotation + e.rotation_variation * particle_spread(p.seed, 22u)
         + (e.spin + e.spin_variation * particle_spread(p.seed, 23u)) * p.age;
@@ -159,7 +169,34 @@ fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
     s.sheet = columns | (rows << 8u) | (u32(fract(time) * 255.0 + 0.5) << 16u)
         | (u32(clamp(e.additive, 0.0, 1.0) * 255.0 + 0.5) << 24u);
     s.soft_lit = pack2x16float(vec2<f32>(max(e.softness, 0.0), clamp(e.lighting, 0.0, 1.0)));
+    return s;
+}
+
+// The live particles the frame's own view sees.
+@compute @workgroup_size(64)
+fn cs_shade(@builtin(global_invocation_id) id: vec3<u32>) {
+    if id.x >= pool_counts[POOL_LIVE_WORD] { return; }
+    if !helio_camera_sees_space(cameras[0], space_of(id.x)) { return; }
+    let s = shaded(id.x);
+    if s.half_size == 0u || !in_view(s.position, length(unpack2x16float(s.half_size))) { return; }
     add_sprite(s);
+}
+
+// Those the frame's portals show, each chain the particles of the space it leads to.
+@compute @workgroup_size(64)
+fn cs_shade_through(@builtin(global_invocation_id) id: vec3<u32>) {
+    if id.x >= pool_counts[POOL_LIVE_WORD] { return; }
+    var s = shaded(id.x);
+    if s.half_size == 0u { return; }
+    let space = space_of(id.x);
+    let radius = length(unpack2x16float(s.half_size));
+    for (var chain = 0u; chain < chain_count.x; chain++) {
+        helio_view = chain + 1u;
+        if !helio_camera_sees_space(cameras[helio_view], space) { continue; }
+        if !portal_volume_holds_sphere(volumes[chain], s.position, radius) || !in_view(s.position, radius) { continue; }
+        s.view = helio_view;
+        add_sprite(s);
+    }
 }
 
 @compute @workgroup_size(1)
@@ -170,7 +207,8 @@ fn cs_shade_begin() {
 
 @compute @workgroup_size(1)
 fn cs_shade_args() {
-    let count = atomicLoad(&seen.count);
+    let count = min(atomicLoad(&seen.count), arrayLength(&sprites));
+    atomicStore(&seen.count, count);
     let blocks = max((count + SORT_BLOCK - 1u) / SORT_BLOCK, 1u);
     sort_frame = vec2<u32>(count, blocks);
     seen.args = array<u32, 16>(

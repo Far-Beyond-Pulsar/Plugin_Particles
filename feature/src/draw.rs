@@ -13,11 +13,19 @@ const MEDIUM_BYTES: u64 = 32;
 
 /// What a frame's sprites are drawn against.
 pub(crate) struct DrawInputs<'a> {
-    pub camera: &'a wgpu::Buffer,
+    /// The portals some of them are seen through.
+    pub portals: Option<Portals<'a>>,
     pub depth: &'a wgpu::TextureView,
     /// The participating medium in front of them, and its parameters.
     pub medium: Option<(&'a wgpu::TextureView, &'a wgpu::Buffer)>,
     pub textures: helio_mats::MaterialTextureBindings<'a>,
+}
+
+/// The frame's live portal chains, their stages, and its aperture mask.
+pub(crate) struct Portals<'a> {
+    pub chains: &'a wgpu::Buffer,
+    pub stages: &'a wgpu::Buffer,
+    pub mask: &'a wgpu::TextureView,
 }
 
 /// What the program draws into.
@@ -46,6 +54,8 @@ pub(crate) struct SpriteDraw {
     sheet_sampler: wgpu::Sampler,
     medium_sampler: wgpu::Sampler,
     no_medium: (wgpu::TextureView, wgpu::Buffer),
+    /// Stand in for [`Portals`]' rows and mask.
+    no_portals: (wgpu::Buffer, wgpu::TextureView),
 }
 
 /// The program for `role`, resized to this platform's texture table.
@@ -64,7 +74,9 @@ pub(crate) fn source(
     table.lower_scene_texture_table(&text)
 }
 
-pub(crate) const SNIPPETS: [helio_core::shader::ShaderSnippet; 2] = [
+pub(crate) const SNIPPETS: [helio_core::shader::ShaderSnippet; 4] = [
+    helio_portal_api::PORTAL_CHAIN_SNIPPET,
+    helio_portal_api::PORTAL_SHOWS_SNIPPET,
     helio_frame_api::media::SNIPPET,
     crate::PARTICLE_TYPES_SNIPPET,
 ];
@@ -101,6 +113,12 @@ impl SpriteDraw {
                 (fragment, texture(filtered, TextureViewDimension::D3)),
                 (fragment, filtering),
                 (fragment, uniform()),
+                (fragment, storage(true)),
+                (fragment, storage(true)),
+                (
+                    fragment,
+                    texture(TextureSampleType::Uint, TextureViewDimension::D2),
+                ),
             ],
         );
         let mut entries = Vec::new();
@@ -256,6 +274,15 @@ impl SpriteDraw {
                     wgpu::BufferUsages::UNIFORM,
                 ),
             ),
+            no_portals: (
+                gpu_buffer(
+                    device,
+                    "Particles No Portals",
+                    std::mem::size_of::<helio_portal_api::GpuPortalChain>() as u64,
+                    wgpu::BufferUsages::STORAGE,
+                ),
+                helio_portal_api::empty_aperture_mask(device),
+            ),
         }
     }
 
@@ -270,6 +297,13 @@ impl SpriteDraw {
         let (medium, medium_parameters) = inputs
             .medium
             .unwrap_or((&self.no_medium.0, &self.no_medium.1));
+        let (no_rows, no_mask) = &self.no_portals;
+        let (chains, stages, mask) = inputs
+            .portals
+            .as_ref()
+            .map_or((no_rows, no_rows, no_mask), |portals| {
+                (portals.chains, portals.stages, portals.mask)
+            });
         let textures = &inputs.textures;
         if self.textures.as_ref().map(|(version, _)| *version) != Some(textures.version) {
             let mut entries = Vec::new();
@@ -302,7 +336,7 @@ impl SpriteDraw {
             "Particle Sprites",
             &self.layout,
             &[
-                Bound::from(inputs.camera),
+                Bound::from(&sprites.cameras),
                 (&sprites.sprites).into(),
                 list.into(),
                 (&self.sheet).into(),
@@ -311,6 +345,9 @@ impl SpriteDraw {
                 medium.into(),
                 (&self.medium_sampler).into(),
                 medium_parameters.into(),
+                chains.into(),
+                stages.into(),
+                mask.into(),
             ],
         );
         pass.set_pipeline(&self.pipeline);

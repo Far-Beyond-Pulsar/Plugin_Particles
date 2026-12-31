@@ -210,7 +210,9 @@ struct ParticleSprite {
     light_rg: u32,
     light_ba: u32,
     light_axis: u32,
-    _pad: u32,
+    // The view it is drawn in (`helio_view`): 0 the frame's own, else a portal
+    // chain's (`helio_portal_api::PORTAL_VIEWS`).
+    view: u32,
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
