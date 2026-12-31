@@ -8,7 +8,7 @@ use helio_core::cmd::CommandRecorder;
 use helio_frame_api::collision::{shape, PlacedCollider};
 use wgpu::util::DeviceExt;
 
-use crate::shade::{FallInputs, LightFrame, LightInputs, NoLight, Shading, Shadows};
+use crate::shade::{FallInputs, LightFrame, LightInputs, NoLight, Shading, Shadows, Through};
 use crate::sim::{SimFrame, SimInputs, Simulated, Simulation};
 use crate::{
     emitter_flags, emitter_shapes, instance_flags, ParticleEmitterRow, ParticleInstanceRow,
@@ -402,6 +402,8 @@ struct Unlit {
     lights: wgpu::Buffer,
     shadow_matrices: wgpu::Buffer,
     shadow_atlas: wgpu::TextureView,
+    /// What the live portal chains can show, and how many there are.
+    portals: Option<(wgpu::Buffer, u32)>,
 }
 
 impl Unlit {
@@ -439,6 +441,7 @@ impl Unlit {
             lights: zeros("No Lights", light),
             shadow_matrices: zeros("No Shadows", 256),
             shadow_atlas,
+            portals: None,
         }
     }
 
@@ -462,6 +465,10 @@ impl Unlit {
             rows,
             particles,
             fall,
+            self.portals.as_ref().map(|(volumes, chains)| Through {
+                volumes,
+                chains: *chains,
+            }),
             LightInputs {
                 lights: &self.lights,
                 zbins: &none.zbins,
@@ -483,6 +490,11 @@ impl Unlit {
 
 /// A square view of `fov` radians from `eye` toward -Z.
 fn camera_at(device: &wgpu::Device, eye: glam::Vec3, fov: f32) -> wgpu::Buffer {
+    camera_in(device, eye, fov, 0)
+}
+
+/// [`camera_at`] that sees one coordinate space: its slot plus one, 0 for all.
+fn camera_in(device: &wgpu::Device, eye: glam::Vec3, fov: f32, space: u32) -> wgpu::Buffer {
     let view = glam::Mat4::from_translation(-eye);
     let proj = helio_core::depth::perspective(fov, 1.0, 0.1);
     let camera = helio_core::GpuCameraUniforms {
@@ -491,6 +503,7 @@ fn camera_at(device: &wgpu::Device, eye: glam::Vec3, fov: f32) -> wgpu::Buffer {
         view_proj: (proj * view).to_cols_array(),
         position_near: eye.extend(0.1).to_array(),
         forward_far: [0.0, 0.0, -1.0, 100.0],
+        view_info: [0, 0, 0, space],
         ..Zeroable::zeroed()
     };
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -538,7 +551,7 @@ fn the_feedback_draws_what_has_an_image() {
     let args = &seen[4..];
     assert_eq!(&args[6..10], &[6, 65, 0, 0], "drawn: all but the loading");
     assert_eq!(&args[10..14], &[6, 40, 0, 0], "fed back: those with one");
-    let drawn = shading.sprites();
+    let drawn = shading.sprites(&camera);
     let sprites = player.read(&drawn.sprites);
     let words = crate::shade::SPRITE_BYTES as usize / 4;
     let mut listed = player.read(&drawn.textured);
@@ -551,6 +564,104 @@ fn the_feedback_draws_what_has_an_image() {
     listed.sort_unstable();
     listed.dedup();
     assert_eq!(listed.len(), 40, "each once");
+}
+
+/// A camera that sees one coordinate space, as one behind a portal does, draws the
+/// particles of that space alone. One without that limit draws all of them.
+#[test]
+fn a_camera_draws_the_particles_of_its_space() {
+    let Some(mut player) = Player::new(&[&[still()], &[still()]]) else {
+        return;
+    };
+    let placed = |bursts: [u32; 2]| {
+        let mut far_side = at(1, [0.0; 3], bursts[1]);
+        far_side.space = 3;
+        [at(0, [0.0; 3], bursts[0]), far_side]
+    };
+    player.step(&placed([0; 2]));
+    for (slot_plus_one, drawn) in [(0, 65), (1, 40), (4, 25), (2, 0)] {
+        let mut unlit = Unlit::new(&player.device, POOL);
+        let camera = camera_in(&player.device, glam::Vec3::Z * 10.0, 1.0, slot_plus_one);
+        player.step_then(&placed([40, 25]), |device, queue, cmds, rows, particles| {
+            unlit.record(device, queue, cmds, &camera, rows, particles, None);
+        });
+        assert_eq!(
+            player.alive().len(),
+            65,
+            "they go on where nobody sees them"
+        );
+        let seen = player.read(&unlit.shading.seen);
+        assert_eq!(seen[0], drawn, "a view of {slot_plus_one}");
+    }
+}
+
+/// Portals show the particles that what they show holds, each as a sprite more,
+/// seen from its chain's camera; a chain shows those of the space it leads to alone.
+#[test]
+fn portals_show_the_particles_beyond_them_as_well() {
+    // Chain 1 leads to space 0, chain 2 to space 1.
+    for space in [0, 1] {
+        portals_show_particles_of(space);
+    }
+}
+
+fn portals_show_particles_of(space: u32) {
+    let Some(mut player) = Player::new(&[&[still()], &[still()]]) else {
+        return;
+    };
+    let device = player.device.clone();
+    let mut unlit = Unlit::new(&device, 2 * POOL);
+    // The frame looks along -Z from 10 m; what is 100 m to its side shows
+    // through a chain that brings it in front of the eye.
+    let eye = glam::Vec3::Z * 10.0;
+    let camera = helio_core::GpuCameraUniforms::new(
+        glam::Mat4::from_translation(-eye),
+        helio_core::depth::perspective(1.0, 1.0, 0.1),
+        eye,
+        0.1,
+        1000.0,
+        0,
+        [0.0; 2],
+        glam::Mat4::IDENTITY,
+    );
+    let map = glam::DMat4::from_translation(glam::DVec3::X * -100.0);
+    let through = |space| helio_portal_api::view_through(&camera, map, map, space);
+    let views = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(&[camera, through(0), through(1), through(0)]),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    // All of space, but for the third chain, which starts beyond them.
+    let volume = |plane_count| helio_portal_api::GpuPortalVolume {
+        planes: [[0.0, 0.0, -1.0, -5.0]; helio_portal_api::PORTAL_VOLUME_PLANES],
+        plane_count,
+        ..Zeroable::zeroed()
+    };
+    let volumes = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(&[volume(0), volume(0), volume(1)]),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    unlit.portals = Some((volumes, 3));
+    let placed = |here, there| {
+        let mut beyond = at(1, [100.0, 0.0, 0.0], there);
+        beyond.space = space;
+        [at(0, [0.0; 3], here), beyond]
+    };
+    player.step(&placed(0, 0));
+    player.step_then(&placed(7, 12), |device, queue, cmds, rows, particles| {
+        unlit.record(device, queue, cmds, &views, rows, particles, None);
+    });
+    let count = player.read(&unlit.shading.seen)[0] as usize;
+    assert_eq!(count, 7 + 12, "each where it is seen, once");
+    let words = crate::shade::SPRITE_BYTES as usize / 4;
+    let sprites = player.read(&unlit.shading.sprites(&views).sprites);
+    for sprite in sprites.chunks(words).take(count) {
+        // WGSL `ParticleSprite::view`.
+        let is_there = f32::from_bits(sprite[0]) > 50.0;
+        let view = if is_there { space + 1 } else { 0 };
+        assert_eq!(sprite[15], view, "the view it is seen in");
+    }
 }
 
 /// What falls in one frame, seen from 1.7 m over the ground at the origin.
@@ -627,7 +738,7 @@ fn falls(
         unlit.record(device, queue, cmds, &camera, rows, particles, Some(fall));
     });
     let count = player.read(&unlit.shading.seen)[0] as usize;
-    let sprites = player.read(&unlit.shading.sprites().sprites);
+    let sprites = player.read(&unlit.shading.sprites(&camera).sprites);
     let words = crate::shade::SPRITE_BYTES as usize / 4;
     let half = |bits: u32| {
         let [a, b] = [bits & 0xffff, bits >> 16].map(|bits| half_to_f32(bits as u16));
@@ -1258,7 +1369,7 @@ fn a_level_without_particles_holds_no_pool() {
     );
     let held = |pass: &crate::CoronaPass| {
         let simulated = pass.simulation.result();
-        let sprites = pass.shading.sprites();
+        let sprites = pass.shading.sprites(&pass.no_rows);
         simulated.particles.size() + simulated.live.size() + sprites.sprites.size()
     };
     pass.set_capacity(device, POOL, 0);
@@ -1533,9 +1644,9 @@ fn what_is_nearer_hides_the_particles_behind_it() {
                 draw.record(
                     device,
                     &mut pass,
-                    &unlit.shading.sprites(),
+                    &unlit.shading.sprites(&camera),
                     &DrawInputs {
-                        camera: &camera,
+                        portals: None,
                         depth: &depth_view,
                         medium: None,
                         textures: stand_in.textures(),

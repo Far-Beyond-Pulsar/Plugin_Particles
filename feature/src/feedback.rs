@@ -138,7 +138,7 @@ impl RenderPass for ParticleFeedbackPass {
             &mut pass,
             &sprites,
             &DrawInputs {
-                camera: ctx.camera,
+                portals: None,
                 depth: &depth,
                 medium: None,
                 textures,
