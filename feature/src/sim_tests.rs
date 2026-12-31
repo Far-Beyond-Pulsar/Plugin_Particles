@@ -770,6 +770,9 @@ fn shower() -> crate::fall::Falling {
         rain_takes: 1.07e-3,
         snow: 0.0,
         snow_takes: 0.0,
+        drop_colour: glam::Vec3::ONE,
+        drop_size: 1.0,
+        drop_speed: 1.0,
         liquid: None,
     }
 }
@@ -819,6 +822,9 @@ fn it_rains_on_a_roof_and_not_under_it() {
 #[test]
 fn it_rains_on_the_sea_and_not_in_it() {
     let sea = crate::fall::Falling {
+        drop_colour: glam::Vec3::ONE,
+        drop_size: 1.0,
+        drop_speed: 1.0,
         liquid: Some(-0.7),
         ..shower()
     };
