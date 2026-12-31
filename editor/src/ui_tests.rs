@@ -111,3 +111,40 @@ fn an_effect_is_edited_undone_and_saved(cx: &mut TestAppContext) {
     let saved = particles_component::effect::ParticleEffect::from_json(&saved).unwrap();
     assert_eq!(saved.emitters, held);
 }
+
+/// The asset tools replace an open effect as one step, and it is saved.
+#[gpui::test]
+fn an_open_effect_is_replaced_as_one_step_and_saved(cx: &mut TestAppContext) {
+    use plugin_editor_api::{AssetEditor, OpenAssetState};
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fire.particles");
+    let first = br#"{ "emitters": [{ "name": "Flames" }] }"#;
+    engine_fs::virtual_fs::write_file(&path, first).unwrap();
+    let (editor, cx) = open(cx, path.clone());
+
+    let tools = AssetEditor::of::<ParticleEffectEditor>();
+    let look = |cx: &mut VisualTestContext| cx.update(|_, cx| (tools.look)(&path, cx));
+    let Some(OpenAssetState::Ready { text, saved, .. }) = look(cx) else {
+        panic!("the effect was not read")
+    };
+    assert!(saved && text.contains("Flames"));
+
+    let next = text.replace("Flames", "Smoke");
+    cx.update(|_, cx| (tools.replace)(&path, &next, cx))
+        .unwrap();
+    ui_common::document_io::wait_for_writes();
+    draw(cx);
+    let Some(OpenAssetState::Ready { text, saved, .. }) = look(cx) else {
+        panic!("the effect is gone")
+    };
+    assert!(saved && text == next);
+    assert_eq!(engine_fs::virtual_fs::read_to_string(&path).unwrap(), next);
+
+    editor.update(cx, |editor, cx| {
+        editor.undo(cx);
+        assert_eq!(editor.document().emitters()[0].name, "Flames");
+        assert!(!editor.document().can_undo());
+    });
+}

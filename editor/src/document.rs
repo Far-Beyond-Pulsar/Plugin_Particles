@@ -36,6 +36,7 @@ impl UndoEntry for EffectEdit {
             "Move emitter up" => t!("Particles.List.MoveUp").to_string(),
             "Move emitter down" => t!("Particles.List.MoveDown").to_string(),
             "Turn emitter on or off" => t!("Particles.History.Toggle").to_string(),
+            "Replace effect" => t!("Particles.History.Replace").to_string(),
             other => other.to_string(),
         }
     }
@@ -133,6 +134,17 @@ impl EffectDocument {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn effect(&self) -> &ParticleEffect {
+        &self.effect
+    }
+
+    /// Holds `effect` instead, as one step.
+    pub fn replace_effect(&mut self, effect: ParticleEffect) {
+        // Of a save before this one.
+        self.save_error = None;
+        self.edit("Replace effect", None, |held| *held = effect);
     }
 
     pub fn emitters(&self) -> &[ParticleEmitter] {

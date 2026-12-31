@@ -18,6 +18,7 @@ Particles.Panel.Emitters: Emitters
 Particles.Panel.Effect: Particle Effect
 Particles.Panel.Empty: An effect plays its emitters together. Add one to start.
 Particles.History.Toggle: Turn emitter on or off
+Particles.History.Replace: Replace effect
 Particles.Panel.SearchProperties: "Search properties"
 
 

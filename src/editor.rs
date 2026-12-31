@@ -13,4 +13,6 @@ pub(crate) fn build(p: &mut pulsar_plugins::PluginBuilder) {
         id: particles_editor::PROVIDER_ID,
         create: particles_editor::ParticleEffectEditorProvider::create,
     });
+    // Reading and writing the file type with the asset tools.
+    p.add(particles_editor::assistant::format(p.origin()));
 }

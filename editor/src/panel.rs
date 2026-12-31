@@ -3,13 +3,14 @@
 
 use rust_i18n::t;
 use std::any::Any;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use particles_component::effect::ParticleEffect;
 use particles_component::emitter::{ParticleEmitter, ParticleEmitterShape};
-use plugin_editor_api::{Redo, Undo, UndoService};
+use plugin_editor_api::{EditsAsset, OpenAssetState, Redo, Undo, UndoService, track_asset};
 use pulsar_reflection::{EngineClass as _, PropertyMetadata};
 use ui::button::{Button, ButtonVariants as _};
 use ui::collab::{ModelShare, SharedModel, share_model};
@@ -58,6 +59,41 @@ fn reads(emitter: &ParticleEmitter, name: &str) -> bool {
     }
 }
 
+/// How the asset tools read and replace an open effect.
+impl EditsAsset for ParticleEffectEditor {
+    fn asset_path(&self) -> Option<&Path> {
+        Some(self.document.path())
+    }
+
+    fn asset_state(&self, _cx: &App) -> OpenAssetState {
+        if self.document.is_loading() {
+            return OpenAssetState::Reading;
+        }
+        if let Some(why) = self.document.unreadable() {
+            return OpenAssetState::Unreadable(why.to_owned());
+        }
+        match self.document.effect().to_json() {
+            Ok(text) => OpenAssetState::Ready {
+                text,
+                saved: !self.document.is_dirty(),
+                save_failed: self.document.save_error().map(str::to_owned),
+            },
+            Err(why) => OpenAssetState::Unreadable(why),
+        }
+    }
+
+    fn replace_asset(&mut self, text: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        if !self.document.readable() {
+            return Err("its editor has not read it".to_owned());
+        }
+        self.document
+            .replace_effect(ParticleEffect::from_json(text)?);
+        self.changed(cx);
+        self.save(cx);
+        Ok(())
+    }
+}
+
 impl ParticleEffectEditor {
     pub fn new(
         path: PathBuf,
@@ -65,6 +101,7 @@ impl ParticleEffectEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        track_asset(cx);
         let load = document_io::read(cx, &path, EffectDocument::read, |editor, read, cx| {
             editor.document.loaded(read);
             editor.changed(cx);
