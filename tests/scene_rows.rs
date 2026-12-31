@@ -346,3 +346,82 @@ fn an_effect_file_plays_all_its_emitters() {
     let (out, rows) = resolve(&mut scene);
     assert_eq!(rates(&scene, &out, rows[0].row), [44.0]);
 }
+
+/// More components than are drawn at once: the first ones by their rows are
+/// placed and none more, and the next in line comes in when one goes.
+#[test]
+fn components_past_the_limit_wait_for_a_place() {
+    const MOST: usize = helio_pass_corona::MAX_PARTICLE_INSTANCES as usize;
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let all: Vec<_> = (0..MOST + 3)
+        .map(|i| scene.emitter(i as f64, ParticleEmitterComponent::default()))
+        .collect();
+    let (out, rows) = scene.placed();
+    assert_eq!(rows.len(), MOST);
+    let buffer: Vec<ParticleInstanceRow> = scene.join.read(&out, "corona_emitters");
+    assert_eq!(buffer.len(), MOST, "no row lies past those");
+    let xs = |rows: &[ParticleInstanceRow]| -> Vec<f32> {
+        rows.iter().map(|row| row.axes[0][3]).collect()
+    };
+    let wanted = |from: usize| -> Vec<f32> { (from..from + MOST).map(|i| i as f32).collect() };
+    assert_eq!(xs(&rows), wanted(0));
+
+    for (_, instance) in &all[..2] {
+        attachments::set_enabled(&mut scene.db.world, *instance, false);
+    }
+    assert_eq!(xs(&scene.placed().1), wanted(2));
+}
+
+/// Another level into the same world: nothing of the old one's stays placed,
+/// and its emitters' memory is there for the new one's.
+#[test]
+fn a_level_change_leaves_no_rows_behind() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let with_rate = |rate| ParticleEmitterComponent {
+        emit_rate: rate,
+        ..Default::default()
+    };
+    let mut pool = 0;
+    let mut before = Vec::new();
+    for level in 0..12 {
+        let objects: Vec<_> = (0..20)
+            .map(|i| {
+                scene
+                    .emitter(f64::from(i), with_rate((level * 20 + i) as f32))
+                    .0
+            })
+            .collect();
+        let (out, rows) = scene.placed();
+        assert_eq!(rows.len(), 20, "level {level}");
+        for row in &rows {
+            let rate = played(&scene.join, &out, row.row).1[0].rate;
+            assert_eq!(rate, (level * 20) as f32 + row.axes[0][3], "level {level}");
+        }
+        let who: Vec<_> = rows.iter().map(|row| (row.row, row.generation)).collect();
+        assert!(
+            who.iter().all(|one| !before.contains(one)),
+            "level {level}: taken for one of the old level's"
+        );
+        before = who;
+        let size = out
+            .get(BufferKey::of(
+                helio_pass_corona::PARTICLE_EMITTERS_BUFFER.name(),
+            ))
+            .expect("published")
+            .buffer
+            .size();
+        if level == 2 {
+            pool = size;
+        }
+        assert!(level < 2 || size == pool, "level {level}: {size} bytes");
+
+        for object in objects {
+            scene.db.world.despawn_tree(object);
+        }
+        assert!(scene.placed().1.is_empty(), "level {level}");
+    }
+}

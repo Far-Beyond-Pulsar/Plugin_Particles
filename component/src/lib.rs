@@ -14,6 +14,7 @@
 //!   rows ([`register_columns`], [`emitter_rows`]) and whether live emitters
 //!   keep a realtime viewport drawing ([`watch_particles`],
 //!   [`particles_live`]).
+//! - What is said when a level has more emitters than are played ([`limit`]).
 //! - The rain and the snow of the weather, as the feature draws them
 //!   ([`falling`]).
 //!
@@ -32,10 +33,12 @@ pub use rows::*;
 pub mod component;
 pub mod effect;
 pub mod emitter;
+pub mod limit;
 pub mod stand;
 pub mod timeline;
 
 pub use component::*;
 pub use emitter::*;
+pub use limit::EmitterLimit;
 pub use stand::EmittersStand;
 pub use timeline::{PARTICLE_DRIVER, PARTICLE_DRIVER_EXTENSIONS, PARTICLE_DRIVER_NAME};
