@@ -7,7 +7,9 @@ use helio_frame_api::collision;
 use helio_scene_join::{BufferKey, Placement, RowJoin, RowJoinKeys, RowTable};
 
 const PLACEMENT: Placement =
-    Placement::new("corona_emitters", include_str!("rows_emitters.wgsl")).from_owner();
+    Placement::new("corona_emitters", include_str!("rows_emitters.wgsl"))
+        .from_owner()
+        .spaced();
 
 /// The word a source row is gated on ([`crate::ParticleInstanceRow::flags`]).
 const FLAGS_WORD: u32 = 0;

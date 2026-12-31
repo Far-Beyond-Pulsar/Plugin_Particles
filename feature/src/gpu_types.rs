@@ -190,7 +190,8 @@ pub struct ParticleInstanceRow {
     pub row: u32,
     pub generation: u32,
     pub hidden: u32,
-    pub _pad: u32,
+    /// The coordinate space of its owner: a portal's view shows one of them.
+    pub space: u32,
 }
 
 // SAFETY: as [`ParticleEmitterRow`].
