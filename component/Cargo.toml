@@ -22,6 +22,7 @@ gpu = [
     "dep:helio-scene-join",
     "helio-pass-corona/gpu",
     "helio_component/gpu",
+    "helio_textures/gpu",
     "pulsar_scenedb/gpu",
     "pulsar_scene_model/gpu",
 ]
@@ -50,6 +51,7 @@ pulsar_air = { workspace = true, optional = true }
 pulsar_liquids = { workspace = true, optional = true }
 glam = { workspace = true }
 helio_component = { workspace = true }
+helio_textures = { workspace = true }
 # Effect files: read through the project's file system.
 engine_fs = { workspace = true }
 engine_state = { workspace = true }
