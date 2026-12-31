@@ -111,3 +111,19 @@ fn an_effect_is_edited_undone_and_saved(cx: &mut TestAppContext) {
     let saved = particles_component::effect::ParticleEffect::from_json(&saved).unwrap();
     assert_eq!(saved.emitters, held);
 }
+
+/// The panel shows how full the particle pool is, and warns when it ran out.
+#[gpui::test]
+fn a_full_particle_pool_is_warned_of(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fire.particles");
+    engine_fs::virtual_fs::write_file(&path, br#"{ "emitters": [{ "name": "Flames" }] }"#).unwrap();
+    helio_pass_corona::report_pool_use(10, 100, false);
+    let (editor, cx) = open(cx, path);
+    assert!(cx.debug_bounds("particle-pool-full").is_none());
+    helio_pass_corona::report_pool_use(100, 100, true);
+    // A window looks again within a tenth of a second; the one of a test does not.
+    editor.update(cx, |editor, cx| editor.look_at_pool(cx));
+    draw(cx);
+    assert!(cx.debug_bounds("particle-pool-full").is_some());
+}

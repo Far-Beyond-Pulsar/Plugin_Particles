@@ -19,6 +19,9 @@ Particles.Panel.Effect: パーティクルエフェクト
 Particles.Panel.Empty: エフェクトはエミッターをまとめて再生します。まず1つ追加してください。
 Particles.History.Toggle: エミッターのオン／オフを切り替え
 Particles.Panel.SearchProperties: "プロパティを検索"
+Particles.Pool.Use: "レベル内の生存パーティクル: %{capacity} 中 %{live} (プールの %{percent}%)"
+Particles.Pool.Idle: "パーティクルを再生しているレベルはありません"
+Particles.Pool.Full: "パーティクルプールがいっぱいのため、エフェクトの放出が止まります。プロジェクト設定でパーティクルプールを増やすか、エミッターの最大パーティクル数を減らしてください。"
 
 
 

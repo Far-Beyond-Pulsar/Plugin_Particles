@@ -147,3 +147,13 @@ disposition = "keep: the colliders particles hit, in the collision sources' row 
 target_contract = ".agents/COLLISION_SOURCES.md"
 test = "none: no named test covers this row yet"
 status = "unverified"
+
+[[site]]
+pattern = "change-cursor"
+file = "plugins/vendor/particles/component/src/limit.rs"
+count = 3
+owner = "particles_component::limit"
+disposition = "keep: independent ParticleEmitter and ComponentOwner cursors; the emitters are counted against the limit again only when one of them reports a change, or a journal overflows"
+target_contract = "Phase 5; 04-state-notifications.md"
+test = "plugins/vendor/particles/tests/limit.rs (a_level_with_too_many_emitters_says_so)"
+status = "verified"

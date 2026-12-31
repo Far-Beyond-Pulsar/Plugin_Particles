@@ -7,7 +7,8 @@
 //!    ask for. A step costs what is alive.
 //! 2. **shade** (`shade.rs`): each live particle in view becomes a sprite
 //!    (size, colour, picture at its age), and so does the rain and the snow
-//!    round the eye (`fall.rs`); they take the scene's light, and all of them
+//!    round the eye (`fall.rs`); what portals show of the particles becomes
+//!    more of them (`helio_portal_api`); they take the scene's light, and all of them
 //!    are sorted back to front together.
 //! 3. **draw** (`draw.rs`): one indirect draw over the scene colour, soft
 //!    where it meets the scene, seen through the medium in front of it.
@@ -45,6 +46,7 @@ pub mod feature;
 #[cfg(feature = "gpu")]
 mod feedback;
 mod gpu_types;
+mod pool_use;
 #[cfg(feature = "gpu")]
 pub mod scene_rows;
 #[cfg(feature = "gpu")]
@@ -64,6 +66,7 @@ pub use feature::CoronaFeature;
 #[cfg(feature = "gpu")]
 pub use feedback::ParticleFeedbackPass;
 pub use gpu_types::*;
+pub use pool_use::{latest as pool_use, report as report_pool_use, PoolUse};
 #[cfg(feature = "gpu")]
 pub use settings::{ParticleSettings, PARTICLES};
 pub use sheet::{SHEET_COLUMNS, SHEET_ROWS, SPRITES};
@@ -90,11 +93,11 @@ use helio_frame_api::{color, gbuffer, media, shelter, wind};
 use helio_mesh_api::{OccluderScene, RayOccluderPorts};
 
 #[cfg(feature = "gpu")]
-use draw::{DrawInputs, DrawTarget, SpriteDraw};
+use draw::{DrawInputs, DrawTarget, Portals, SpriteDraw};
 #[cfg(feature = "gpu")]
 use feedback::{SharedSprites, PARTICLE_SPRITES};
 #[cfg(feature = "gpu")]
-use shade::{FallInputs, LightFrame, LightInputs, Shading, Shadows};
+use shade::{FallInputs, LightFrame, LightInputs, Shading, Shadows, Through};
 #[cfg(feature = "gpu")]
 use sim::{SimFrame, SimInputs, Simulation};
 
@@ -146,7 +149,38 @@ pub(crate) struct CoronaPorts {
     maps: Option<MapPorts>,
     /// Declared where they are traced.
     rays: Option<RayOccluderPorts>,
+    portals: PortalPorts,
     sprites: Port<Value<SharedSprites>>,
+}
+
+/// The frame's live portal chains (`helio_portal_api`); in a frame without
+/// any, only the mask may be there.
+#[cfg(feature = "gpu")]
+#[derive(Clone, Copy)]
+struct PortalPorts {
+    count: Opt<Value<u32>>,
+    views: Opt<Buffer>,
+    chains: Port<Buffer>,
+    stages: Port<Buffer>,
+    volumes: Port<Buffer>,
+    mask: Opt<Texture>,
+}
+
+#[cfg(feature = "gpu")]
+impl PortalPorts {
+    fn declare(io: &mut Io) -> Self {
+        Self {
+            count: io.maybe("portal_chain_count", helio_portal_api::PORTAL_CHAIN_COUNT),
+            views: io.maybe("portal_views", helio_portal_api::PORTAL_VIEWS),
+            chains: io.optional("portal_chains", helio_portal_api::PORTAL_CHAINS),
+            stages: io.optional("portal_stages", helio_portal_api::PORTAL_STAGES),
+            volumes: io.optional(
+                "portal_chain_volumes",
+                helio_portal_api::PORTAL_CHAIN_VOLUMES,
+            ),
+            mask: io.maybe("portal_mask", helio_portal_api::PORTAL_MASK),
+        }
+    }
 }
 
 #[cfg(feature = "gpu")]
@@ -200,6 +234,7 @@ impl CoronaPorts {
             }),
             maps,
             rays,
+            portals: PortalPorts::declare(io),
             sprites: io.offer("sprites", PARTICLE_SPRITES),
         }
     }
@@ -234,10 +269,13 @@ pub struct CoronaPass {
     draw: SpriteDraw,
     /// What the texture feedback pass draws.
     shared: SharedSprites,
+    counts: pool_use::PoolReadback,
     textures: helio_mats::MaterialStandIn,
     joining: Joining,
     /// A component is placed.
     holds: bool,
+    /// The frame has had live portal chains since the pass joined it.
+    through: bool,
     fall: fall::Fall,
     /// What falls in this frame.
     falling: Option<fall::FallStep>,
@@ -323,9 +361,11 @@ impl CoronaPass {
                 },
             ),
             shared: SharedSprites::default(),
+            counts: Default::default(),
             textures: helio_mats::MaterialStandIn::new(device, queue),
             joining: Joining::Unasked,
             holds: false,
+            through: false,
             fall: fall::Fall::default(),
             falling: None,
             falls: build.falls,
@@ -342,16 +382,26 @@ impl CoronaPass {
         }
     }
 
-    /// Room for `pool` particles, and `falling` sprites of what falls.
+    /// Room for `pool` particles, and `falling` sprites of what falls; with
+    /// portals, as many again of the particles through them.
     fn set_capacity(&mut self, device: &wgpu::Device, pool: u32, falling: u32) {
         self.simulation.set_capacity(device, pool);
-        self.shading.set_capacity(device, pool + falling);
+        let through = if self.through { pool } else { 0 };
+        self.shading.set_capacity(device, pool + falling + through);
     }
 
     /// Records the step, the sprites and their draw.
     fn record(&mut self, ctx: &mut PassContext, rows: &SimInputs<'_>) {
         let (device, queue) = (ctx.device, ctx.queue);
-        let camera = ctx.camera;
+        // The frame's camera and, after it, the live portal chains'.
+        let portals = self.io.portals;
+        let views = ctx.try_buffer(portals.views);
+        let volumes = ctx.buffer(portals.volumes);
+        let through = views.as_ref().map(|_| Through {
+            volumes: &volumes,
+            chains: ctx.try_value(portals.count).map_or(0, |count| *count),
+        });
+        let camera = views.as_ref().unwrap_or(ctx.camera);
         let step = SimFrame {
             dt: self.dt,
             origin_shift: self.origin.pending(),
@@ -364,6 +414,9 @@ impl CoronaPass {
             ctx.begin_gpu_scope(&mut cmds, "Particles: simulate");
             self.simulation.step(device, queue, &mut cmds, rows, step);
             ctx.end_gpu_scope(&mut cmds, "Particles: simulate");
+            let pool = self.simulation.result().pool;
+            self.counts
+                .copy(device, &mut cmds, pool, self.simulation.capacity());
             self.origin.applied();
         }
 
@@ -433,6 +486,7 @@ impl CoronaPass {
                 shelter: &shelter,
                 shelter_map: &shelter_map,
             }),
+            through,
             LightInputs {
                 lights: &lights,
                 zbins: &zbins,
@@ -452,7 +506,7 @@ impl CoronaPass {
             },
         );
 
-        let sprites = self.shading.sprites();
+        let sprites = self.shading.sprites(camera);
         let target = ctx.view(self.io.color);
         let depth = ctx.view(self.io.depth);
         let mask = self
@@ -461,6 +515,8 @@ impl CoronaPass {
             .map(|mask| (ctx.view(mask), ctx.load_op(mask, wgpu::Color::TRANSPARENT)));
         let medium = ctx.try_value(self.io.medium);
         let table = ctx.try_value(self.io.material_table);
+        let rows = [portals.chains, portals.stages].map(|port| ctx.buffer(port));
+        let portal_mask = ctx.try_view(portals.mask);
         let views = table.as_ref().map(|table| table.view_refs());
         let textures = match (&table, &views) {
             (Some(table), Some(views)) => table.bindings(views),
@@ -497,7 +553,11 @@ impl CoronaPass {
             &mut pass,
             &sprites,
             &DrawInputs {
-                camera,
+                portals: portal_mask.as_ref().map(|mask| Portals {
+                    chains: &rows[0],
+                    stages: &rows[1],
+                    mask,
+                }),
                 depth: &depth,
                 medium: medium.as_ref().map(|m| (&m.grid, &m.parameters)),
                 textures,
@@ -574,9 +634,11 @@ impl RenderPass for CoronaPass {
 
     fn on_leave(&mut self, device: &wgpu::Device) {
         // The pool comes back, empty, when components do.
+        self.through = false;
         self.set_capacity(device, 1, 0);
         self.falling = None;
         self.shared.publish(None);
+        self.counts.clear();
     }
 
     fn declare_frame_demands(
@@ -590,6 +652,11 @@ impl RenderPass for CoronaPass {
     }
 
     fn prepare(&mut self, ctx: &PrepareContext) -> HelioResult<()> {
+        // A host's device is maintained by its own submits.
+        if ctx.owns_device {
+            ctx.device.poll(wgpu::PollType::Poll).ok();
+        }
+        self.counts.harvest();
         let falling = ctx.try_value(self.io.falling);
         let eye = glam::Vec4::from(ctx.camera_data.position_near).truncate();
         self.falling = self.fall.step(
@@ -599,7 +666,10 @@ impl RenderPass for CoronaPass {
             ctx.height,
             self.settings.falling,
         );
-        // Each has only the room that it needs.
+        // Each has only the room that it needs. The portals' stays while the
+        // pass does: they come into view and leave it.
+        let chains = ctx.try_value(self.io.portals.count);
+        self.through |= chains.is_some_and(|chains| *chains > 0);
         let pool = if self.holds {
             self.settings.pool_on(ctx.device)
         } else {

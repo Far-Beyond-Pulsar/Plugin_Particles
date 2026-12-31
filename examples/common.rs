@@ -282,6 +282,15 @@ pub fn restart_effect(world: &mut World, entity: Entity) {
     }
 }
 
+/// Starts the effect of `entity` from its beginning, or takes it away with its
+/// particles.
+pub fn play_effect(world: &mut World, entity: Entity, on: bool) {
+    if let Some(mut placed) = world.get_mut::<PlacedParticles>(entity) {
+        placed.hidden = u32::from(!on);
+        placed.restarts += u32::from(on);
+    }
+}
+
 pub fn plane_mesh(center: [f32; 3], half_extent: f32) -> MeshUpload {
     let c = Vec3::from_array(center);
     let e = half_extent;
@@ -420,6 +429,6 @@ pub struct PlacedParticles {
     #[gpu]
     pub hidden: u32,
     #[gpu]
-    pub _pad: u32,
+    pub space: u32,
 }
-same_layout!(PlacedParticles, helio_pass_corona::ParticleInstanceRow, helio_pass_corona::CORONA_EMITTERS, "corona_emitters"; flags, burst_total, restarts, size_scale, tint, textures, up, play, axes, row, generation, hidden, _pad);
+same_layout!(PlacedParticles, helio_pass_corona::ParticleInstanceRow, helio_pass_corona::CORONA_EMITTERS, "corona_emitters"; flags, burst_total, restarts, size_scale, tint, textures, up, play, axes, row, generation, hidden, space);

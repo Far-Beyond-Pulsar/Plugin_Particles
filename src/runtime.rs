@@ -3,7 +3,7 @@
 
 use engine_backend::scene::{ClassSpec, ComponentsBuilder};
 use particles_component::{
-    EmittersStand, PARTICLE_DRIVER, PARTICLE_DRIVER_EXTENSIONS, PARTICLE_DRIVER_NAME,
+    EmitterLimit, EmittersStand, PARTICLE_DRIVER, PARTICLE_DRIVER_EXTENSIONS, PARTICLE_DRIVER_NAME,
     ParticleEmitterComponent,
 };
 use pulsar_timeline::DriverRegistration;
@@ -30,6 +30,13 @@ pub(crate) fn build(p: &mut pulsar_plugins::PluginBuilder) {
         origin: p.origin(),
         name: EmittersStand::NAME,
         install: |scene| scene.register_subsystem(EmittersStand::default()),
+    });
+
+    // More emitters than are played are named in the Problems panel.
+    p.add(SceneSubsystemRegistration {
+        origin: p.origin(),
+        name: EmitterLimit::NAME,
+        install: |scene| scene.register_subsystem(EmitterLimit::default()),
     });
 
     #[cfg(feature = "gpu")]

@@ -1,7 +1,7 @@
 //! The live particles as sprites in drawing order: shaded
 //! (`shaders/particle_shade.wgsl`), lit (`shaders/particle_light.wgsl`) and
 //! sorted back to front, all of them together, so effects that overlap blend
-//! as they stand in the scene.
+//! as they stand in the scene, those that portals show among them.
 
 use bytemuck::{Pod, Zeroable};
 use helio_core::cmd::CommandRecorder;
@@ -38,7 +38,8 @@ pub(crate) struct LightFrame {
 }
 
 /// The shading's snippets.
-pub(crate) const SHADE_SNIPPETS: [helio_core::shader::ShaderSnippet; 4] = [
+pub(crate) const SHADE_SNIPPETS: [helio_core::shader::ShaderSnippet; 5] = [
+    helio_portal_api::PORTAL_CHAIN_SNIPPET,
     crate::PARTICLE_TYPES_SNIPPET,
     helio_frame_api::wind::SNIPPET,
     helio_frame_api::shelter::SNIPPET,
@@ -52,6 +53,14 @@ pub(crate) struct FallInputs<'a> {
     pub wind: &'a wgpu::Buffer,
     pub shelter: &'a wgpu::Buffer,
     pub shelter_map: &'a wgpu::TextureView,
+}
+
+/// The live portal chains the particles show through: what each can show
+/// (`helio_portal_api::PORTAL_CHAIN_VOLUMES`), and how many. The frame's
+/// cameras are then the chains' too (`helio_portal_api::PORTAL_VIEWS`).
+pub(crate) struct Through<'a> {
+    pub volumes: &'a wgpu::Buffer,
+    pub chains: u32,
 }
 
 /// Begins (`true`) or ends a named GPU timing scope, outside any pass.
@@ -155,6 +164,10 @@ pub(crate) struct Shading {
     layout: wgpu::BindGroupLayout,
     begin: wgpu::ComputePipeline,
     shade: wgpu::ComputePipeline,
+    /// `cs_shade_through`.
+    through: wgpu::ComputePipeline,
+    chain_count: wgpu::Buffer,
+    no_volumes: wgpu::Buffer,
     finish: wgpu::ComputePipeline,
     fall_layout: wgpu::BindGroupLayout,
     /// `cs_fall` and `cs_splash`.
@@ -242,8 +255,22 @@ impl Shading {
             device,
             "Particle Shading",
             &[
-                read, read, read, read, read, read, read, read, write, write, write, write, write,
+                read,
+                read,
+                read,
+                read,
+                read,
+                read,
+                read,
+                read,
                 write,
+                write,
+                write,
+                write,
+                write,
+                write,
+                read,
+                uniform(),
             ]
             .map(compute),
         );
@@ -253,12 +280,17 @@ impl Shading {
             helio_core::include_wgsl!("../shaders/particle_shade.wgsl"),
             &SHADE_SNIPPETS,
         );
-        let [begin, shade, finish] = kernels(
+        let [begin, shade, through, finish] = kernels(
             device,
             "Particles",
             &[&shade_layout],
             &module,
-            ["cs_shade_begin", "cs_shade", "cs_shade_args"],
+            [
+                "cs_shade_begin",
+                "cs_shade",
+                "cs_shade_through",
+                "cs_shade_args",
+            ],
         );
         let heights = texture(
             wgpu::TextureSampleType::Float { filterable: false },
@@ -327,6 +359,19 @@ impl Shading {
             layout: shade_layout,
             begin,
             shade,
+            through,
+            chain_count: gpu_buffer(
+                device,
+                "Particles Portal Chains",
+                16,
+                BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            ),
+            no_volumes: gpu_buffer(
+                device,
+                "Particles No Portals",
+                std::mem::size_of::<helio_portal_api::GpuPortalVolume>() as u64,
+                BufferUsages::STORAGE,
+            ),
             finish,
             fall_layout,
             fall,
@@ -397,12 +442,21 @@ impl Shading {
         rows: &SimInputs<'_>,
         particles: Simulated<'_>,
         fall: Option<FallInputs<'_>>,
+        through: Option<Through<'_>>,
         lights: LightInputs<'_>,
         light_frame: LightFrame,
         scope: &mut Scope<'_>,
     ) {
         queue.write_buffer(&self.light_frame, 0, bytemuck::bytes_of(&light_frame));
         let sprites = &self.sprites;
+        let through = through.filter(|through| through.chains > 0);
+        if let Some(through) = &through {
+            let count = [through.chains, 0, 0, 0];
+            queue.write_buffer(&self.chain_count, 0, bytemuck::bytes_of(&count));
+        }
+        let volumes = through
+            .as_ref()
+            .map_or(&self.no_volumes, |through| through.volumes);
         let group = self.groups[particles.turn].of(
             device,
             "Particle Shading",
@@ -422,6 +476,8 @@ impl Shading {
                 (&self.seen).into(),
                 (&self.sort_frame).into(),
                 (&sprites.textured).into(),
+                volumes.into(),
+                (&self.chain_count).into(),
             ],
         );
         scope(cmds, "Particles: shade", true);
@@ -456,6 +512,11 @@ impl Shading {
                     pass.set_pipeline(kernel);
                     pass.dispatch_workgroups(groups, 1, 1);
                 }
+            }
+            // Last: where there is no room for all, those are left out.
+            if through.is_some() && !particles.is_empty {
+                pass.set_pipeline(&self.through);
+                pass.dispatch_workgroups_indirect(particles.args, LIVE_ARGS_AT);
             }
             pass.set_pipeline(&self.finish);
             pass.dispatch_workgroups(1, 1, 1);
@@ -516,9 +577,11 @@ impl Shading {
         scope(cmds, "Particles: sort", false);
     }
 
-    /// The sprites and their order, back to front.
-    pub(crate) fn sprites(&self) -> DrawnSprites {
+    /// The sprites and their order, back to front, as `cameras` (what they
+    /// were recorded with) see them.
+    pub(crate) fn sprites(&self, cameras: &wgpu::Buffer) -> DrawnSprites {
         DrawnSprites {
+            cameras: cameras.clone(),
             sprites: self.sprites.sprites.clone(),
             order: self.sprites.order[0].clone(),
             textured: self.sprites.textured.clone(),
@@ -532,6 +595,7 @@ impl Shading {
 /// project's with the arguments at [`FEEDBACK_ARGS_AT`].
 #[derive(Clone, PartialEq)]
 pub(crate) struct DrawnSprites {
+    pub cameras: wgpu::Buffer,
     pub sprites: wgpu::Buffer,
     pub order: wgpu::Buffer,
     pub textured: wgpu::Buffer,

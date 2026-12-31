@@ -29,7 +29,7 @@ struct LightFrame {
 
 struct SeenCount { count: u32, }
 
-@group(0) @binding(0) var<storage, read> cameras: array<Camera, 2>;
+@group(0) @binding(0) var<storage, read> cameras: array<Camera>;
 @group(0) @binding(1) var<uniform> frame: LightFrame;
 @group(0) @binding(2) var<storage, read> seen: SeenCount;
 @group(0) @binding(3) var<storage, read_write> sprites: array<ParticleSprite>;
@@ -62,7 +62,12 @@ fn add_light(f: ptr<function, Field>, index: u32, p: vec3<f32>, eye: vec3<f32>, 
     if light.light_type == LIGHT_DIRECTIONAL && light_space(light) == 0u && sky_frame.planet.w > 0.5 {
         radiance *= sky_transmittance_towards(sky_frame, (p - eye) * 0.001, arrival.L);
     }
-    radiance *= reaches(light, arrival, p, eye, width) * (0.25 / 3.14159265);
+    // As the rest of what a portal shows: the sun's shadow covers only what is
+    // round the frame's own eye, and no shadow is drawn in another space.
+    if helio_view == 0u || (light.light_type != LIGHT_DIRECTIONAL && light_space(light) == 0u) {
+        radiance *= reaches(light, arrival, p, eye, width);
+    }
+    radiance *= 0.25 / 3.14159265;
     (*f).mean += radiance;
     (*f).toward += arrival.L * luminance(radiance);
 }
@@ -72,9 +77,16 @@ fn add_scene_lights(f: ptr<function, Field>, p: vec3<f32>, eye: vec3<f32>, width
     for (var i = 0u; i < min(h.dir_count, MAX_DIRECTIONAL_LIGHTS); i++) {
         add_light(f, light_zbin_dir_index(i), p, eye, width);
     }
+    if helio_view != 0u {
+        // Its pixel's lights are those of what stands before the portal.
+        for (var i = 0u; i < h.remapped_count; i++) {
+            add_light(f, light_zbin_remapped_light(h, i), p, eye, width);
+        }
+        return;
+    }
     if h.local_count == 0u || h.num_tiles_x == 0u || h.words_per_tile == 0u { return; }
-    let clip = cameras[0].view_proj * vec4<f32>(p, 1.0);
-    let depth = dot(p - eye, normalize(cameras[0].forward_far.xyz));
+    let clip = cameras[helio_view].view_proj * vec4<f32>(p, 1.0);
+    let depth = dot(p - eye, normalize(cameras[helio_view].forward_far.xyz));
     let range = light_zbin_range(light_zbin_of(h, depth));
     if range.x > range.y || range.x >= h.local_count { return; }
     let last = min(range.y, h.local_count - 1u);
@@ -94,7 +106,9 @@ fn add_scene_lights(f: ptr<function, Field>, p: vec3<f32>, eye: vec3<f32>, width
 fn surroundings(from_eye: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let sky = surface_ambient(from_eye, n, frame.ambient.rgb, true);
     if frame.has_probes == 0u { return sky; }
-    let probes = gi_irradiance(from_eye, n);
+    // The probes stand round the frame's own eye.
+    let from_frame = from_eye + (cameras[helio_view].position_near.xyz - cameras[0].position_near.xyz);
+    let probes = gi_irradiance(from_frame, n);
     return mix(sky, probes.rgb, probes.a);
 }
 
@@ -103,8 +117,9 @@ fn cs_light(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= seen.count { return; }
     let lit = unpack2x16float(sprites[id.x].soft_lit).y;
     if lit <= 0.0 { return; }
+    helio_view = sprites[id.x].view;
     let p = sprites[id.x].position;
-    let eye = cameras[0].position_near.xyz;
+    let eye = cameras[helio_view].position_near.xyz;
     var f = Field(vec3<f32>(0.0), vec3<f32>(0.0));
     let half_size = unpack2x16float(sprites[id.x].half_size);
     add_scene_lights(&f, p, eye, 2.0 * max(half_size.x, half_size.y));

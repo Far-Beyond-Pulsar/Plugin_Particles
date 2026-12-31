@@ -11,12 +11,14 @@ provides = [
 ]
 # Optional: with none, particles draw unlit and with the built-in sprites. The
 # meshes' ray rows are what shadows them where the frame is ray traced.
+# With no portals, nothing is seen through one.
 requires = [
   { id = "pulsar.materials.api", optional = true },
   { id = "pulsar.meshes.api", optional = true },
   { id = "pulsar.lights.rows", optional = true },
   { id = "pulsar.lights.api", optional = true },
   { id = "pulsar.gi.api", optional = true },
+  { id = "pulsar.portals.api", optional = true },
 ]
 
 # The plugin's root crate (the package in this directory): the one place it
