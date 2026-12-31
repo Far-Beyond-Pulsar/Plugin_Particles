@@ -294,12 +294,14 @@ pub struct CoronaPass {
 /// The world origin the live particles' positions are relative to, and how far
 /// the frame's moved from it that no step has applied yet. Moves gather while
 /// the pass is idle, so a particle never misses one.
+#[cfg(feature = "gpu")]
 #[derive(Default)]
 struct OriginShift {
     origin: glam::DVec3,
     pending: glam::DVec3,
 }
 
+#[cfg(feature = "gpu")]
 impl OriginShift {
     /// The frame's origin is `origin`.
     fn follow(&mut self, origin: glam::DVec3) {
