@@ -975,6 +975,49 @@ fn particles_hold_their_place_in_the_world() {
     close(xs(&player, 1), -95.0);
 }
 
+/// On a planet the frame's origin follows the camera. Whatever it did since the
+/// last step, also while nothing was drawn, a particle is where it was born.
+#[test]
+fn particles_far_from_the_middle_of_the_world_hold_their_place() {
+    use glam::DVec3;
+    let Some(mut player) = Player::new(&[&[still()]]) else {
+        return;
+    };
+    let home = DVec3::new(6_371_000.25, -1_200.5, 3_000_000.75);
+    let mut shift = crate::OriginShift::default();
+    // Each list: where the origin was in the frames up to a step.
+    let frames: [&[DVec3]; 4] = [
+        &[home],
+        &[home + DVec3::new(1024.0, 0.0, 0.0)],
+        &[
+            home + DVec3::new(2048.0, -512.0, 0.0),
+            DVec3::ZERO,
+            home + DVec3::new(-1024.0, 256.0, 4096.0),
+        ],
+        &[home],
+    ];
+    for origins in frames {
+        for origin in origins {
+            shift.follow(*origin);
+        }
+        let origin = *origins.last().unwrap();
+        player.origin_shift = shift.pending();
+        shift.applied();
+        let relative = (home - origin).as_vec3().to_array();
+        player.step(&[at(0, relative, 10)]);
+        let alive = player.alive();
+        assert_eq!(alive.len(), 10);
+        for particle in alive {
+            let there = DVec3::from(particle.position.map(f64::from)) + origin;
+            assert!(
+                there.distance(home) < 1e-3,
+                "{there} and not {home}, seen from {origin}"
+            );
+        }
+    }
+    assert_eq!(shift.pending(), [0.0; 3]);
+}
+
 /// A particle that follows its owner keeps its place beside it for life, so it
 /// is born where the owner is, not along the way the owner flew in the step;
 /// one that stays in the world is born along that way.

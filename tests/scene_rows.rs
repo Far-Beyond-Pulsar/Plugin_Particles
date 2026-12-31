@@ -36,6 +36,7 @@ struct Join {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
     join: Box<dyn SceneDerivation>,
+    world_origin: glam::DVec3,
 }
 
 impl Join {
@@ -64,7 +65,7 @@ impl Join {
                 device: &self.device,
                 queue: &self.queue,
                 inputs: &inputs,
-                world_origin: glam::DVec3::ZERO,
+                world_origin: self.world_origin,
             },
             &mut encoder,
         );
@@ -159,6 +160,7 @@ impl Scene {
         engine_backend::scene::ensure_gpu_mirror(&mut db, Arc::clone(&device), Arc::clone(&queue));
         let join = Join {
             join: engine_backend::scene::environment_join(&device),
+            world_origin: glam::DVec3::ZERO,
             device,
             queue,
         };
@@ -230,6 +232,24 @@ fn components_are_placed_at_their_owners_under_their_own_identity() {
     assert_eq!(scene.placed().1.len(), 1);
     attachments::set_enabled(&mut scene.db.world, b, true);
     assert_eq!(who(&scene.placed().1[1]), who(&rows[1]));
+}
+
+/// The rows are relative to the frame's origin, to the millimetre on a planet
+/// too, wherever the origin steps to.
+#[test]
+fn an_emitter_on_a_planet_is_placed_from_the_frames_origin() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let x = 6_371_000.125;
+    scene.emitter(x, ParticleEmitterComponent::default());
+    for origin in [x - 0.5, x - 1024.0, x + 4096.25] {
+        scene.join.world_origin = glam::DVec3::new(origin, 0.0, 0.0);
+        let (_, rows) = scene.placed();
+        let at = rows[0].axes[0][3];
+        let expected = (x - origin) as f32;
+        assert!((at - expected).abs() < 1e-3, "{at} and not {expected}");
+    }
 }
 
 /// Components playing the same emitters share one copy of them on the GPU;
