@@ -106,13 +106,18 @@ impl ParticleEffectEditor {
         editor.lay_out();
         // The counts change without the panel hearing of it.
         ui_common::frame_pump::spawn_frame_pump(&cx.entity(), window, |editor, _, cx| {
-            let pool = pool_use();
-            if editor.pool != pool {
-                editor.pool = pool;
-                cx.notify();
-            }
+            editor.look_at_pool(cx);
         });
         editor
+    }
+
+    /// Shows the particle pool as it is now, where that is another than shown.
+    pub(crate) fn look_at_pool(&mut self, cx: &mut Context<Self>) {
+        let pool = pool_use();
+        if self.pool != pool {
+            self.pool = pool;
+            cx.notify();
+        }
     }
 
     pub fn document(&self) -> &EffectDocument {
