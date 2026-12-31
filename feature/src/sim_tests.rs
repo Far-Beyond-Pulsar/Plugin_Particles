@@ -49,6 +49,9 @@ struct Player {
     wind: [f32; WIND_WORDS],
     /// Particle steps a jump may take.
     catch_up: u32,
+    /// Seconds the next step takes: the game's clock, which a host pauses,
+    /// slows and speeds up.
+    dt: f32,
     /// Let go after the device.
     _serial: MutexGuard<'static, ()>,
 }
@@ -85,6 +88,7 @@ impl Player {
             origin_shift: [0.0; 3],
             wind: [0.0; WIND_WORDS],
             catch_up: 1 << 20,
+            dt: DT,
             _serial: serial,
         })
     }
@@ -136,7 +140,7 @@ impl Player {
             &mut cmds,
             &inputs,
             SimFrame {
-                dt: DT,
+                dt: self.dt,
                 origin_shift: self.origin_shift,
                 catch_up: self.catch_up,
                 ..Zeroable::zeroed()
@@ -356,6 +360,163 @@ fn emitters_share_the_pool() {
     // Gone, its slots are free again (`alive` checks the counts).
     player.step(&[playing]);
     assert!(player.alive().len() < 300);
+}
+
+/// An emitter's births follow the game's clock: however the time is cut into
+/// steps, slowed or stopped, as many are born in as much of it, and a paused
+/// one neither ages nor spawns.
+#[test]
+fn births_and_ages_follow_the_clock() {
+    let mut rate = still();
+    rate.rate = 300.0;
+    let playing = at(0, [0.0; 3], 0);
+    let play = |steps: &[f32]| {
+        let mut player = Player::new(&[&[rate]])?;
+        for &dt in steps {
+            player.dt = dt;
+            player.step(&[playing]);
+        }
+        Some(player)
+    };
+    let uneven: Vec<f32> = [1.0 / 30.0, 1.0 / 144.0, 1.0 / 20.0, 1.0 / 90.0]
+        .iter()
+        .copied()
+        .cycle()
+        .scan(0.0f32, |seconds, dt| {
+            let left = 1.0 - *seconds;
+            *seconds += dt;
+            (left > 0.0).then(|| dt.min(left))
+        })
+        .collect();
+    for (name, steps) in [
+        ("even", vec![DT; 60]),
+        ("long", vec![1.0 / 15.0; 15]),
+        ("uneven", uneven),
+        ("slowed", vec![DT * 0.25; 240]),
+        ("quickened", vec![DT * 2.0; 30]),
+    ] {
+        let Some(player) = play(&steps) else {
+            return;
+        };
+        let born = player.alive().len();
+        assert!((298..=302).contains(&born), "{name}: {born} in one second");
+    }
+
+    let Some(mut player) = play(&[DT; 30]) else {
+        return;
+    };
+    let ages = |player: &Player| {
+        let mut ages: Vec<u32> = player.alive().iter().map(|p| p.age.to_bits()).collect();
+        ages.sort_unstable();
+        ages
+    };
+    let before = ages(&player);
+    player.dt = 0.0;
+    for _ in 0..30 {
+        player.step(&[playing]);
+    }
+    assert!(ages(&player) == before, "paused");
+
+    // Started again: none of the old ones, and the new ones from the start.
+    player.dt = DT;
+    let restarted = ParticleInstanceRow {
+        generation: 2,
+        ..playing
+    };
+    player.step(&[restarted]);
+    let young = player.alive();
+    assert!(
+        (1..=6).contains(&young.len()),
+        "{} after a restart",
+        young.len()
+    );
+    assert!(young.iter().all(|p| p.age <= DT));
+}
+
+/// A lifetime of nothing or less, from a row nobody clamped, makes no particle
+/// with a value that is not a number, and none that stays.
+#[test]
+fn a_lifetime_of_nothing_is_a_short_one() {
+    for (lifetime, variation) in [(0.0, 0.0), (-1.0, 0.0), (0.0, 1.0)] {
+        let mut row = still();
+        row.lifetime = lifetime;
+        row.lifetime_variation = variation;
+        row.rate = 600.0;
+        let Some(mut player) = Player::new(&[&[row]]) else {
+            return;
+        };
+        for _ in 0..4 {
+            player.step(&[at(0, [0.0; 3], 20)]);
+        }
+        for p in player.alive() {
+            let values = [p.age, p.lifetime].into_iter();
+            assert!(
+                values
+                    .chain(p.position)
+                    .chain(p.velocity)
+                    .all(f32::is_finite),
+                "{lifetime} +- {variation}: {p:?}"
+            );
+            assert!(p.lifetime >= 0.01 && p.age <= p.lifetime, "{p:?}");
+        }
+        for _ in 0..90 {
+            player.step(&[]);
+        }
+        assert_eq!(player.alive().len(), 0, "{lifetime} +- {variation} stayed");
+    }
+}
+
+/// Every component the pass has room for, each with every emitter an effect may
+/// have, and none at all: the dispatches cover them all.
+#[test]
+fn as_many_emitters_as_there_may_be() {
+    let mut one = still();
+    one.max_particles = 1;
+    let effect = [one; PARTICLE_EFFECT_EMITTERS];
+    let effects = vec![&effect[..]; MAX_PARTICLE_INSTANCES as usize];
+    let Some(mut player) = Player::new(&effects) else {
+        return;
+    };
+    player.step(&[]);
+    assert_eq!(player.alive().len(), 0);
+    let placed = |burst| {
+        (0..MAX_PARTICLE_INSTANCES)
+            .map(|row| at(row, [0.0; 3], burst))
+            .collect::<Vec<_>>()
+    };
+    player.step(&placed(0));
+    player.step(&placed(1));
+    // More emitters than the pool has slots: it gives what it has.
+    let asked = MAX_PARTICLE_INSTANCES as usize * PARTICLE_EFFECT_EMITTERS;
+    assert!(asked > POOL as usize);
+    assert_eq!(player.alive().len(), POOL as usize);
+}
+
+/// A pool whose size is no multiple of the workgroup's gives every slot and no
+/// more, and every size the settings offer is one a device can dispatch.
+#[test]
+fn a_pool_of_any_size_is_dispatched_whole() {
+    let groups = wgpu::Limits::default().max_compute_workgroups_per_dimension;
+    let helio_settings::Kind::Choice(choices) = crate::settings::PARTICLES.settings[0].kind else {
+        panic!("a choice");
+    };
+    for choice in choices {
+        let pool: u32 = choice.value.parse().unwrap();
+        assert!(pool.div_ceil(64) <= groups, "{pool}");
+    }
+
+    let mut all = still();
+    all.max_particles = 1000;
+    for size in [1, 63, 65, 200] {
+        let Some(mut player) = Player::new(&[&[all]]) else {
+            return;
+        };
+        player.sim.set_capacity(&player.device, size);
+        player.step(&[at(0, [0.0; 3], 0)]);
+        player.step(&[at(0, [0.0; 3], 500)]);
+        let header = player.read(player.sim.result().pool);
+        assert_eq!((header[1], header[2]), (size, 0), "a pool of {size}");
+    }
 }
 
 /// An effect plays the same whichever slots of the pool its particles take:
