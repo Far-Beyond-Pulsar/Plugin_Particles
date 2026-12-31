@@ -1,6 +1,7 @@
 //! The particle effect editor (`pulsar.particles`): the `.particles` file
 //! type, how a package holds it ([`cook`]), what the asset tools need to read
-//! and write one ([`assistant`]) and the panel that edits one ([`panel`]). The plugin's root registers it behind `editor`.
+//! and write one ([`assistant`]) and the panel that edits one ([`panel`]). The
+//! plugin's root registers it behind `editor`.
 //!
 //! The panel shows an effect's emitters in a list and the chosen one's
 //! properties in the editor's shared inspector. It draws no preview of its
