@@ -173,6 +173,38 @@ impl Player {
         bytemuck::pod_collect_to_vec(&bytes)
     }
 
+    /// The bytes of a texture whose texels have `size` bytes, row by row.
+    fn texels(&self, texture: &wgpu::Texture, size: u32) -> Vec<u8> {
+        let row = texture.width() * size;
+        let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(padded * texture.height()),
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: None,
+                },
+            },
+            texture.size(),
+        );
+        self.queue.submit([encoder.finish()]);
+        let words = self.read(&buffer);
+        bytemuck::cast_slice::<u32, u8>(&words)
+            .chunks(padded as usize)
+            .flat_map(|line| &line[..row as usize])
+            .copied()
+            .collect()
+    }
+
     /// The live particles; the pool's own counts are checked on the way.
     fn alive(&self) -> Vec<Particle> {
         let result = self.sim.result();
@@ -1160,4 +1192,373 @@ fn a_jump_keeps_its_particles_when_the_budget_is_small() {
     let jumped = shown(&player);
     assert!((72..=74).contains(&jumped.len()), "{}", jumped.len());
     assert!(jumped.iter().all(|p| (p.1 - p.2).abs() < 1e-3));
+}
+
+/// Another level takes the rows of the one before: its particles are gone with
+/// it, all at once, the new ones start afresh, and with no level the pool is
+/// whole again.
+#[test]
+fn a_level_change_takes_its_particles_along() {
+    let mut steady = still();
+    steady.rate = 600.0;
+    let Some(mut player) = Player::new(&[&[steady], &[still()]]) else {
+        return;
+    };
+    let before = [at(0, [0.0; 3], 0), at(1, [3.0, 0.0, 0.0], 200)];
+    for _ in 0..30 {
+        player.step(&before);
+    }
+    assert!(player.alive().len() > 450, "{}", player.alive().len());
+
+    // The new level's components came by the same rows, after the old ones.
+    let next = |row, x, burst| ParticleInstanceRow {
+        generation: 2,
+        ..at(row, [x, 0.0, 0.0], burst)
+    };
+    player.step(&[next(0, 50.0, 0), next(1, 60.0, 30)]);
+    let alive = player.alive();
+    assert!(
+        alive.iter().all(|p| p.position[0] >= 50.0 && p.age <= DT),
+        "one of the old level's is left"
+    );
+    assert_eq!(player.alive_of(1), 30, "its own burst");
+    assert!((9..=11).contains(&player.alive_of(0)), "its rate afresh");
+
+    // No level at all (`alive` checks that every slot is free).
+    player.step(&[]);
+    assert!(player.alive().is_empty());
+}
+
+/// With the last component the pass gives the pool's memory back, and has it
+/// whole again when one comes.
+#[test]
+fn a_level_without_particles_holds_no_pool() {
+    let Some(player) = Player::new(&[&[still()]]) else {
+        return;
+    };
+    let (device, queue) = (&player.device, &player.queue);
+    let mut pass = crate::CoronaPass::new(
+        device,
+        queue,
+        crate::CoronaBuild {
+            format: wgpu::TextureFormat::Rgba16Float,
+            reactive: true,
+            traced: false,
+            settings: Default::default(),
+            falls: Default::default(),
+            is_sheltered: false,
+        },
+    );
+    let held = |pass: &crate::CoronaPass| {
+        let simulated = pass.simulation.result();
+        let sprites = pass.shading.sprites();
+        simulated.particles.size() + simulated.live.size() + sprites.sprites.size()
+    };
+    pass.set_capacity(device, POOL, 0);
+    let playing = held(&pass);
+    assert!(playing > u64::from(POOL) * crate::sim::PARTICLE_BYTES);
+    helio_core::RenderPass::on_leave(&mut pass, device);
+    let left = held(&pass);
+    assert!(left < 1024, "{left} bytes are left of {playing}");
+    pass.set_capacity(device, POOL, 0);
+    assert_eq!(held(&pass), playing);
+}
+
+/// Components with emitters of every sort in one place, each starting,
+/// stopping, hiding, restarting, leaving and coming back as another all the
+/// time, in a pool too small for them: no slot is lost or used twice, nobody
+/// has more than it may, and no particle outlives who made it.
+#[test]
+fn effects_that_start_and_stop_all_the_time_lose_no_slot() {
+    const COMPONENTS: u32 = 48;
+    let mut sparks = still();
+    sparks.rate = 4000.0;
+    sparks.lifetime = 0.2;
+    sparks.lifetime_variation = 0.1;
+    sparks.flags = emitter_flags::COLLIDES;
+    sparks.velocity_variation = [6.0; 4];
+    sparks.additive = 1.0;
+    sparks.max_particles = 120;
+    let mut smoke = still();
+    smoke.rate = 300.0;
+    smoke.lifetime = 1.5;
+    smoke.lighting = 1.0;
+    smoke.flags = emitter_flags::FOLLOWS | emitter_flags::ORIENTED;
+    smoke.max_particles = 200;
+    let mut burst = still();
+    burst.lifetime = 0.4;
+    burst.duration = 0.1;
+    burst.set_bursts([(0.0, 90.0, 20.0), (0.05, 40.0, 0.0)]);
+    let kinds: [&[ParticleEmitterRow]; 4] = [
+        &[sparks, smoke, burst],
+        &[smoke],
+        &[burst, sparks],
+        &[sparks],
+    ];
+    let effects: Vec<_> = (0..COMPONENTS).map(|i| kinds[i as usize % 4]).collect();
+    let Some(mut player) = Player::new(&effects) else {
+        return;
+    };
+    player.colliders = vec![slab([0.0, -1.0, 0.0], [20.0, 0.5, 20.0])];
+    let mut unlit = Unlit::new(&player.device, POOL);
+    let camera = camera_at(&player.device, glam::Vec3::Z * 10.0, 1.0);
+    let mut chance = 0x2545_f491u32;
+    let mut one_in = |n: u32| {
+        chance ^= chance << 13;
+        chance ^= chance >> 17;
+        chance ^= chance << 5;
+        chance % n == 0
+    };
+    let mut components: Vec<_> = (0..COMPONENTS)
+        .map(|row| {
+            let mut component = at(row, [0.1 * (row % 7) as f32, 0.0, 0.0], 0);
+            component.textures = [7, crate::NO_TEXTURE, crate::PENDING_TEXTURE, 9, 0, 0, 0, 0];
+            component
+        })
+        .collect();
+    let mut fullest = 0;
+    for step in 0..200 {
+        for component in &mut components {
+            if one_in(5) {
+                component.flags ^= instance_flags::SPAWNING;
+            }
+            if one_in(7) {
+                component.flags ^= instance_flags::LIVE;
+            }
+            if one_in(9) {
+                component.hidden ^= 1;
+            }
+            component.restarts += u32::from(one_in(6));
+            component.generation += u32::from(one_in(20));
+            component.burst_total += 25 * u32::from(one_in(8));
+        }
+        // The join leaves out the disabled ones and closes the gaps.
+        let placed: Vec<_> = components
+            .iter()
+            .filter(|component| component.flags & instance_flags::LIVE != 0)
+            .copied()
+            .collect();
+        player.step_then(&placed, |device, queue, cmds, rows, particles| {
+            unlit.record(device, queue, cmds, &camera, rows, particles, None);
+        });
+        if step % 5 != 0 {
+            continue;
+        }
+        let alive = player.alive();
+        fullest = fullest.max(alive.len());
+        let mut of = std::collections::HashMap::<_, u32>::new();
+        for p in &alive {
+            let who = &components[p.owner as usize];
+            assert!(
+                who.flags & instance_flags::LIVE != 0 && who.hidden == 0,
+                "step {step}: a particle of one that is gone"
+            );
+            assert_eq!(p.tag >> 3, who.generation, "step {step}: another's");
+            *of.entry((p.owner, p.tag % 8)).or_default() += 1;
+        }
+        for ((owner, emitter), count) in of {
+            let most = effects[owner as usize][emitter as usize].max_particles;
+            assert!(count <= most, "step {step}: {count} of at most {most}");
+        }
+        let seen = player.read(&unlit.shading.seen);
+        assert!(seen[0] as usize <= alive.len() && seen[1] <= seen[0]);
+    }
+    assert_eq!(fullest, POOL as usize, "the pool was never full");
+    player.step(&[]);
+    assert!(player.alive().is_empty());
+}
+
+/// Sprites are behind what is nearer in the scene's depth, whatever wrote it
+/// there: opaque meshes and voxels alike. They write no depth, and mark the
+/// temporal mask where they show only.
+#[test]
+fn what_is_nearer_hides_the_particles_behind_it() {
+    use crate::draw::{DrawInputs, DrawTarget, SpriteDraw};
+    const SIDE: u32 = 64;
+    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+    let mut dense = still();
+    dense.shape = emitter_shapes::BOX;
+    dense.shape_size = [4.0, 4.0, 0.0, 0.0];
+    dense.size = 1.5;
+    dense.brightness = 1.0;
+    let mut only_light = dense;
+    only_light.additive = 1.0;
+    for (emitter, covers) in [(dense, true), (only_light, false)] {
+        let Some(mut player) = Player::new(&[&[emitter]]) else {
+            return;
+        };
+        let device = player.device.clone();
+        let queue = player.queue.clone();
+        let camera = camera_at(&device, glam::Vec3::Z * 10.0, 0.6);
+        let mut unlit = Unlit::new(&device, POOL);
+        let mut draw = SpriteDraw::new(
+            &device,
+            &queue,
+            DrawTarget::Scene {
+                format: FORMAT,
+                reactive: true,
+            },
+        );
+        let target = |format, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: SIDE,
+                    height: SIDE,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: usage | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        };
+        let copied = wgpu::TextureUsages::COPY_SRC;
+        let color = target(FORMAT, copied);
+        let mask = target(crate::REACTIVE_FORMAT, copied);
+        let depth = target(
+            wgpu::TextureFormat::Depth32Float,
+            copied | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let [color_view, mask_view, depth_view] =
+            [&color, &mask, &depth].map(|texture| texture.create_view(&Default::default()));
+
+        // A wall 5 m from the eye over the left half, one 15 m from it over
+        // the right; the particles are at 10 m.
+        let proj = helio_core::depth::perspective(0.6, 1.0, 0.1);
+        let at_depth = |metres: f32| {
+            let clip = proj * glam::Vec4::new(0.0, 0.0, -metres, 1.0);
+            clip.z / clip.w
+        };
+        let (near, far) = (at_depth(5.0), at_depth(15.0));
+        let walls = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(
+                format!(
+                    "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {{
+                        let p = vec2<f32>(f32(i % 2u) * 4.0 - 1.0, f32(i / 2u) * 4.0 - 1.0);
+                        return vec4<f32>(p, 0.0, 1.0);
+                    }}
+                    @fragment fn fs(@builtin(position) p: vec4<f32>) -> @builtin(frag_depth) f32 {{
+                        return select({far:?}, {near:?}, p.x < {}.0);
+                    }}",
+                    SIDE / 2
+                )
+                .into(),
+            ),
+        });
+        let walls = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &walls,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &walls,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let stand_in = helio_mats::MaterialStandIn::new(&device, &queue);
+
+        player.step(&[at(0, [0.0; 3], 0)]);
+        player.step_then(
+            &[at(0, [0.0; 3], 400)],
+            |device, queue, cmds, rows, particles| {
+                unlit.record(device, queue, cmds, &camera, rows, particles, None);
+                let mut pass = cmds.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(0.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&walls);
+                pass.draw(0..3, 0..1);
+                drop(pass);
+                let cleared = |view| {
+                    Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })
+                };
+                let mut pass = cmds.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[cleared(&color_view), cleared(&mask_view)],
+                    depth_stencil_attachment: Some(helio_mats::feedback::depth_attachment(
+                        &depth_view,
+                    )),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                draw.record(
+                    device,
+                    &mut pass,
+                    &unlit.shading.sprites(),
+                    &DrawInputs {
+                        camera: &camera,
+                        depth: &depth_view,
+                        medium: None,
+                        textures: stand_in.textures(),
+                    },
+                );
+            },
+        );
+        let color = player.texels(&color, 8);
+        let mask = player.texels(&mask, 1);
+        let depth = player.texels(&depth, 4);
+        let half = |texel: &[u8], i: usize| {
+            half_to_f32(u16::from_le_bytes([texel[2 * i], texel[2 * i + 1]]))
+        };
+        let (mut shown, mut masked) = (0, 0);
+        for (i, texel) in color.chunks(8).enumerate() {
+            let behind = (i as u32 % SIDE) < SIDE / 2;
+            let (light, alpha) = (half(texel, 0), half(texel, 3));
+            if behind {
+                assert_eq!((light, alpha, mask[i]), (0.0, 0.0, 0), "pixel {i}");
+            } else {
+                shown += u32::from(light > 0.05);
+                masked += u32::from(mask[i] > 10);
+                assert!(covers || alpha == 0.0, "what only lights hides {alpha}");
+            }
+            let wall = if behind { near } else { far };
+            let at = f32::from_le_bytes(depth[4 * i..4 * i + 4].try_into().unwrap());
+            assert!((at - wall).abs() < 1e-6, "pixel {i}: a sprite wrote depth");
+        }
+        let half_the_frame = SIDE * SIDE / 2;
+        assert!(shown > half_the_frame * 9 / 10, "{shown} pixels show them");
+        assert!(masked > half_the_frame * 9 / 10, "{masked} pixels masked");
+    }
 }
