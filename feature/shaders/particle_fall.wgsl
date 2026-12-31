@@ -37,9 +37,10 @@ struct FallFrame {
     // Drops that there can be; the flakes come after them.
     all: u32,
     height: f32,
-    pad0: f32,
-    pad1: f32,
-    pad2: f32,
+    // The colour of the drops.
+    tint_r: f32,
+    tint_g: f32,
+    tint_b: f32,
     boxes: array<FallBox, 3>,
     // The drops', then the flakes'.
     classes: array<FallClass, 16>,
@@ -89,7 +90,7 @@ fn pixel_at(from_eye: vec3<f32>) -> f32 {
 
 // Adds a sprite `width` by `along` (m) that hides `hides` square metres. It is
 // a pixel wide at least, and hides less of each the wider it is.
-fn add_falling(p: vec3<f32>, from_eye: vec3<f32>, axis: vec3<f32>, width: f32, along: f32, hides: f32, share: f32) {
+fn add_falling(p: vec3<f32>, from_eye: vec3<f32>, axis: vec3<f32>, width: f32, along: f32, hides: f32, share: f32, tint: vec3<f32>) {
     let pixel = pixel_at(from_eye);
     let w = max(width, pixel);
     let l = max(along, w);
@@ -100,8 +101,8 @@ fn add_falling(p: vec3<f32>, from_eye: vec3<f32>, axis: vec3<f32>, width: f32, a
     s.position = p;
     s.half_size = pack2x16float(vec2<f32>(w, l) * 0.5);
     s.axis = select(0u, oct_pack(axis), l > w * 1.05);
-    s.color_rg = pack2x16float(vec2<f32>(1.0));
-    s.color_ba = pack2x16float(vec2<f32>(1.0, alpha));
+    s.color_rg = pack2x16float(tint.rg);
+    s.color_ba = pack2x16float(vec2<f32>(tint.b, alpha));
     s.texture = NO_TEXTURE;
     s.frames = BLOB | (BLOB << 16u);
     s.sheet = 4u | (6u << 8u);
@@ -143,7 +144,8 @@ fn cs_fall(@builtin(global_invocation_id) id: vec3<u32>) {
     let along = length(streak);
     share *= CALM_HAS + GUST_ADDS * air.gust;
     add_falling(p, from_eye, streak / max(along, 1e-6), class_of.size, class_of.size + along,
-        select(around.hides.x, around.hides.y, is_flake), share);
+        select(around.hides.x, around.hides.y, is_flake), share,
+        select(vec3<f32>(fall.tint_r, fall.tint_g, fall.tint_b), vec3<f32>(1.0), is_flake));
 }
 
 // A splash is a small crown where a drop came down: on the first thing in its
@@ -170,5 +172,6 @@ fn cs_splash(@builtin(global_invocation_id) id: vec3<u32>) {
     from_eye = across + fall.up * (lands + 0.5 * high);
     let share = (1.0 - smoothstep(HANDS_OVER, 1.0, length(across) / (0.5 * SPLASHED))) * (1.0 - age);
     if share <= 0.0 { return; }
-    add_falling(eye + from_eye, from_eye, fall.up, width, max(high, width), 0.5 * width * high, share);
+    add_falling(eye + from_eye, from_eye, fall.up, width, max(high, width), 0.5 * width * high, share,
+        vec3<f32>(fall.tint_r, fall.tint_g, fall.tint_b));
 }

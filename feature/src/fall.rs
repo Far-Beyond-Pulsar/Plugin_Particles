@@ -42,6 +42,11 @@ pub struct Falling {
     /// The same of snow, melted.
     pub snow: f32,
     pub snow_takes: f32,
+    /// The colour of the drops of the rain (linear), and how many times as
+    /// large and as fast as water's they are.
+    pub drop_colour: Vec3,
+    pub drop_size: f32,
+    pub drop_speed: f32,
     /// How high over the eye the surface of the liquid there is, m: below the
     /// eye mostly, so negative. What falls ends at it.
     pub liquid: Option<f32>,
@@ -189,7 +194,8 @@ pub(crate) struct FallFrame {
     all: u32,
     /// Pixels of the view, from top to bottom.
     height: f32,
-    _pad: [f32; 3],
+    /// The colour of the drops.
+    tint: [f32; 3],
     boxes: [BoxRow; 3],
     classes: [[ClassRow; CLASSES]; 2],
 }
@@ -237,7 +243,13 @@ impl Fall {
         let falling = falling.filter(|_| most > 0)?;
         let pulled = (falling.gravity.max(0.0) / MEASURED_IN).sqrt();
         let kinds = [
-            (falling.rain_takes, drops(falling.rain)),
+            (
+                falling.rain_takes,
+                drops(falling.rain).map(|class| Class {
+                    size: class.size * falling.drop_size,
+                    speed: class.speed * falling.drop_speed,
+                }),
+            ),
             (falling.snow_takes, flakes(falling.snow)),
         ];
         let share = share_of(most);
@@ -249,6 +261,7 @@ impl Fall {
             sway: ((self.seconds / SWAYS).fract() * std::f64::consts::TAU) as f32,
             all: share * ALL_SHARES,
             height: height as f32,
+            tint: falling.drop_colour.to_array(),
             ..Default::default()
         };
         let mut begins = 0;
@@ -336,6 +349,9 @@ mod tests {
             rain_takes: 0.25e-3 * rate.powf(0.63),
             snow: 0.0,
             snow_takes: 0.0,
+            drop_colour: Vec3::ONE,
+            drop_size: 1.0,
+            drop_speed: 1.0,
             liquid: None,
         }
     }
@@ -416,6 +432,28 @@ mod tests {
                 .abs()
                 < 0.1
         );
+    }
+
+    /// Methane's drops are larger than water's and fall more slowly.
+    #[test]
+    fn a_substance_has_drops_of_its_own() {
+        let step = |falling: Falling| {
+            let step = Fall::default().step(Some(&falling), DVec3::ZERO, 0.01, 720, 3_000);
+            step.unwrap().frame
+        };
+        let water = step(rain(5.0));
+        let methane = step(Falling {
+            drop_colour: Vec3::new(0.8, 0.9, 1.0),
+            drop_size: 1.8,
+            drop_speed: 0.45,
+            ..rain(5.0)
+        });
+        assert_eq!(water.tint, [1.0; 3]);
+        assert_eq!(methane.tint, [0.8, 0.9, 1.0]);
+        for (water, methane) in water.classes[0].iter().zip(&methane.classes[0]) {
+            assert!((methane.size / water.size - 1.8).abs() < 1.0e-5);
+            assert!((methane.velocity[1] / water.velocity[1] - 0.45).abs() < 1.0e-5);
+        }
     }
 
     #[test]

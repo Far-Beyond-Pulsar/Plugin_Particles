@@ -47,6 +47,9 @@ pub fn falling_at(world: &World, eye: DVec3) -> Option<Falling> {
         rain_takes,
         snow: pulsar_air::weather::an_hour(weather.snow),
         snow_takes,
+        drop_colour: weather.drops.colour,
+        drop_size: weather.drops.size,
+        drop_speed: weather.drops.speed,
         liquid: depth.map(|depth| depth as f32),
     })
 }
