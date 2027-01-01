@@ -68,5 +68,8 @@ helio-pass-corona = { path = "../feature", default-features = false }
 gpui-ce = { workspace = true, optional = true }
 ui_common = { workspace = true, optional = true }
 
+[dev-dependencies]
+pulsar_fuzz = { workspace = true }
+
 [lints]
 workspace = true
