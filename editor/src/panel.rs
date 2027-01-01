@@ -3,7 +3,7 @@
 
 use rust_i18n::t;
 use std::any::Any;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
@@ -19,7 +19,7 @@ use ui::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
     v_flex,
 };
-use ui_common::document_io;
+use ui_common::document_io::{self, Seen};
 use ui_common::inspector_model::{CardDesc, PropDesc};
 use ui_common::{Inspector, InspectorRow, PropertyStateManager, render_limited_property_row};
 
@@ -42,6 +42,9 @@ pub struct ParticleEffectEditor {
     _share: ModelShare,
     /// Reads the file once; the effect is not shown until it has.
     _load: Task<()>,
+    /// What the file held when it was last read or written here.
+    seen: Seen,
+    me: WeakEntity<Self>,
 }
 
 /// Whether `emitter` reads the property `name` as it is set up now.
@@ -69,7 +72,13 @@ impl ParticleEffectEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let load = document_io::read(cx, &path, EffectDocument::read, |editor, read, cx| {
+        let seen = Seen::default();
+        let noted = seen.clone();
+        let read = move |path: &Path| {
+            noted.note_file(path);
+            EffectDocument::read(path)
+        };
+        let load = document_io::read(cx, &path, read, |editor, read, cx| {
             editor.document.loaded(read);
             editor.changed(cx);
         });
@@ -102,6 +111,8 @@ impl ParticleEffectEditor {
             pool: pool_use(),
             _share: share_model(&["emitters/**"], window, cx),
             _load: load,
+            seen,
+            me: cx.weak_entity(),
         };
         editor.lay_out();
         // The counts change without the panel hearing of it.
@@ -223,21 +234,36 @@ impl ParticleEffectEditor {
     /// Writes the effect off the UI thread; it stays unsaved until the file
     /// has it.
     pub fn save(&mut self, cx: &mut Context<Self>) {
-        if let Some((effect, text)) = self.document.to_write() {
-            document_io::write(
-                cx,
-                self.document.path().to_path_buf(),
-                move |path| {
-                    engine_fs::virtual_fs::save_file(path, text.as_bytes())
-                        .map_err(|error| error.to_string())
-                },
-                move |editor, result, cx| {
-                    editor.document.written(&effect, result);
-                    cx.notify();
-                },
-            );
-        }
+        // How it went is in the panel.
+        drop(self.save_then(false, cx));
+    }
+
+    /// With `keep_theirs`, a file someone else wrote since it was read is not
+    /// replaced.
+    fn save_then(&mut self, keep_theirs: bool, cx: &mut Context<Self>) -> Task<Result<(), String>> {
         cx.notify();
+        let Some((effect, text)) = self.document.to_write() else {
+            let why = self.document.unreadable().unwrap_or("nothing can be saved");
+            return Task::ready(Err(why.to_owned()));
+        };
+        let seen = self.seen.clone();
+        document_io::write_then(
+            cx,
+            self.document.path().to_path_buf(),
+            move |path| {
+                if keep_theirs {
+                    seen.check(path, text.as_bytes())?;
+                }
+                engine_fs::virtual_fs::save_file(path, text.as_bytes())
+                    .map_err(|error| error.to_string())?;
+                seen.note(text.as_bytes());
+                Ok(())
+            },
+            move |editor, result, cx| {
+                editor.document.written(&effect, result.clone());
+                cx.notify();
+            },
+        )
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
@@ -575,6 +601,14 @@ impl Panel for ParticleEffectEditor {
 
     fn tab_unsaved(&self, _cx: &App) -> bool {
         self.document.is_dirty()
+    }
+
+    fn can_save_tab(&self, _cx: &App) -> bool {
+        self.document.readable()
+    }
+
+    fn save_tab(&mut self, _: &mut Window, cx: &mut App) -> ui::dock::SaveTab {
+        document_io::save_later(self.me.clone(), cx, |editor, cx| editor.save_then(true, cx))
     }
 
     fn panel_file_path(&self, _cx: &App) -> Option<PathBuf> {
