@@ -15,8 +15,8 @@
 use engine_class_derive::{engine_class, world_component};
 use helio_component::asset_paths::TexturePath;
 #[cfg(feature = "gpu")]
-use helio_component::texture_assets::bind_texture;
-use helio_component::texture_assets::{BoundTexture, collect_texture};
+use helio_textures::texture_assets::bind_texture;
+use helio_textures::texture_assets::{BoundTexture, collect_texture};
 #[cfg(feature = "gpu")]
 use pulsar_scenedb::AssetView;
 use pulsar_scenedb::handle_ledger::HandleId;
@@ -497,7 +497,7 @@ pulsar_scenedb::pulsar_reflection::inventory::submit! {
 #[cfg(feature = "gpu")]
 pub fn register_bindings() {
     pulsar_scenedb::register_binding::<ParticleEmitterComponent>(
-        helio_component::texture_assets::TEXTURE_ASSET_KIND,
+        helio_textures::texture_assets::TEXTURE_ASSET_KIND,
         |emitter: &mut ParticleEmitterComponent, view: &AssetView| {
             bind_texture(&mut emitter.image, &emitter.texture, view, "particle");
         },

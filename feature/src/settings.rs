@@ -102,7 +102,9 @@ impl ParticleSettings {
     /// what falls.
     pub fn pool_on(&self, device: &wgpu::Device) -> u32 {
         let limits = device.limits();
-        let binding = u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size);
+        let binding = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
         let room =
             binding / crate::shade::SPRITE_BYTES - u64::from(crate::fall::room(self.falling));
         u64::from(self.max_particles).clamp(1, room) as u32

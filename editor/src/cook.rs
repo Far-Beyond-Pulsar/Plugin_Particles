@@ -2,11 +2,14 @@
 //! the package puts them.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use particles_component::effect::ParticleEffect;
 use plugin_editor_api::CookContext;
 use plugin_editor_api::file_types::{CookOutput, CookedFile};
+use pulsar_nebula::proto::LaneKind;
+use pulsar_nebula::{Builder, JobContext, Resources};
+use serde::{Deserialize, Serialize};
 
 /// Where the package holds the project file `relative`: under `assets/`, the
 /// project's own `assets/` folder flattened into it.
@@ -26,30 +29,68 @@ fn project_path(root: &Path, path: &str) -> String {
         .replace('\\', "/")
 }
 
-/// The file type's cook: every image is rewritten to its shipped path, and
-/// returned (as a project path) so the packer ships it.
-pub fn cook(context: &CookContext<'_>) -> Result<CookOutput, String> {
-    let shown = context.source_path.display();
-    let text = engine_fs::virtual_fs::read_to_string(context.source_path)
-        .map_err(|error| format!("could not read '{shown}': {error}"))?;
-    let mut effect =
-        ParticleEffect::from_json(&text).map_err(|error| format!("'{shown}': {error}"))?;
+/// An effect file's text, and what its paths are read against.
+#[derive(Serialize, Deserialize)]
+struct Input {
+    project_root: PathBuf,
+    content_path: PathBuf,
+    text: String,
+}
+
+pub const BUILDER: &str = "particles.cook";
+
+/// The builder, as the plugin's root registers it.
+pub const fn builder(origin: &'static str) -> Builder {
+    Builder {
+        origin,
+        id: BUILDER,
+        version: 1,
+        lane: LaneKind::Cpu,
+        build,
+    }
+}
+
+static COOK: Builder = builder(env!("CARGO_PKG_NAME"));
+
+fn build(_: &JobContext<'_>, _: &Resources, input: &[u8]) -> Result<Vec<u8>, String> {
+    let input: Input = pulsar_nebula::decode(input)?;
+    pulsar_nebula::encode(&transform(input)?)
+}
+
+/// Every image is rewritten to its shipped path, and returned (as a project
+/// path) so the packer ships it.
+fn transform(input: Input) -> Result<CookOutput, String> {
+    let mut effect = ParticleEffect::from_json(&input.text)?;
     let mut images = BTreeSet::new();
     for emitter in &mut effect.emitters {
         if emitter.texture.is_empty() {
             continue;
         }
-        let image = project_path(context.project_root, &emitter.texture);
+        let image = project_path(&input.project_root, &emitter.texture);
         emitter.texture = shipped_path(&image).into();
         images.insert(image);
     }
     Ok(CookOutput::new(
         vec![CookedFile {
-            path: context.content_path.to_path_buf(),
+            path: input.content_path,
             bytes: effect.to_json()?.into_bytes(),
         }],
         images.into_iter().collect(),
     ))
+}
+
+/// The file type's cook: a Nebula job, here or on the cluster.
+pub fn cook(context: &CookContext<'_>) -> Result<CookOutput, String> {
+    let shown = context.source_path.display();
+    let text = engine_fs::virtual_fs::read_to_string(context.source_path)
+        .map_err(|error| format!("could not read '{shown}': {error}"))?;
+    let input = Input {
+        project_root: context.project_root.to_path_buf(),
+        content_path: context.content_path.to_path_buf(),
+        text,
+    };
+    let title = format!("Cook {}", context.content_path.display());
+    pulsar_nebula::call(&COOK, title, &input).map_err(|error| format!("'{shown}': {error}"))
 }
 
 #[cfg(test)]

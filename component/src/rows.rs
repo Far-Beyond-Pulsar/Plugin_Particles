@@ -140,7 +140,7 @@ fn texture_slots(
     }
     let mut slots = [NO_TEXTURE; PARTICLE_EFFECT_EMITTERS];
     if !emitter.texture.is_empty() {
-        let slot = helio_component::texture_assets::texture_slot(
+        let slot = helio_textures::texture_assets::texture_slot(
             &emitter.image,
             &emitter.texture,
             Default::default(),

@@ -89,3 +89,25 @@ pub fn is_effect_file(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case(PARTICLE_EFFECT_EXTENSION))
 }
+
+#[cfg(test)]
+mod damaged_files {
+    use super::*;
+
+    #[test]
+    fn damaged_copies_of_an_effect_never_crash_the_reader() {
+        let valid = ParticleEffect {
+            emitters: vec![ParticleEmitter::default()],
+        }
+        .to_json()
+        .unwrap()
+        .into_bytes();
+        let mut damaged = pulsar_fuzz::json(&valid);
+        damaged.extend(pulsar_fuzz::bytes(&valid, 200));
+        pulsar_fuzz::survives(&damaged, |file| {
+            if let Ok(effect) = ParticleEffect::from_json(&String::from_utf8_lossy(file)) {
+                let _ = effect.to_json();
+            }
+        });
+    }
+}
