@@ -2,6 +2,8 @@
 //! `.particles` file type and its editor.
 
 pub(crate) fn build(p: &mut pulsar_plugins::PluginBuilder) {
+    // Packaging cooks an effect as a Nebula job.
+    p.add(particles_editor::cook::builder(p.origin()));
     // The icon the editor shows beside this plugin (Extensions window).
     p.add(pulsar_plugins::PluginIcon {
         origin: p.origin(),
