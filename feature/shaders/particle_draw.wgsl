@@ -182,7 +182,7 @@ fn clearance(pixel: vec2<f32>, depth: f32, reach: f32) -> f32 {
 }
 
 struct Fragment {
-    // Premultiplied light, and how much of the scene behind it hides.
+    // Premultiplied light as the scene colour holds it, and how much of the scene behind it hides.
     color: vec4<f32>,
     // Its opacity before `additive`.
     opacity: f32,
@@ -216,7 +216,8 @@ fn fragment(in: VOut) -> Fragment {
         radiance *= mix(vec3<f32>(1.0), shade(s, in), soft_lit.y);
     }
     let covers = alpha * (1.0 - f32(s.sheet >> 24u) / 255.0);
-    return Fragment(vec4<f32>(through_medium(radiance, covers, in.position, vec2<i32>(in.clip.xy), depth), covers), alpha);
+    let light = through_medium(radiance, covers, in.position, vec2<i32>(in.clip.xy), depth);
+    return Fragment(vec4<f32>(helio_scene_color(light, cameras[0].view_info.z), covers), alpha);
 }
 
 @fragment
