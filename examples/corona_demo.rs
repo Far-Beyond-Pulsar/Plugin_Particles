@@ -490,7 +490,7 @@ impl ApplicationHandler for App {
                     // Each at a pace of its own: some change every other frame.
                     let every = 2 + i as u32 % 11;
                     if state.frames % every == 0 {
-                        let on = state.frames / every % 2 == 0;
+                        let on = (state.frames / every).is_multiple_of(2);
                         common::play_effect(&mut state.scene_db.world, effect, on);
                     }
                 }
