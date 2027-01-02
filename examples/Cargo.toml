@@ -5,6 +5,10 @@ edition = "2021"
 publish = false
 description = "The particles plugin's standalone hosts on Helio: the example effects side by side"
 
+[package.metadata.cargo-shear]
+# `ignored`: named only by what the macros expand to, or to turn on a feature.
+ignored = ["helio_component", "pulsar_reflection"]
+
 [features]
 # `#[derive(SceneStore)]` (the plugin's rows in `common.rs`) checks the
 # deriving crate's own `gpu` feature.
