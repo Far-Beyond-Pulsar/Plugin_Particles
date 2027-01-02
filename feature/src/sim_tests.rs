@@ -606,7 +606,7 @@ impl Unlit {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn record(
         &mut self,
         device: &wgpu::Device,
@@ -1592,7 +1592,7 @@ fn effects_that_start_and_stop_all_the_time_lose_no_slot() {
         chance ^= chance << 13;
         chance ^= chance >> 17;
         chance ^= chance << 5;
-        chance % n == 0
+        chance.is_multiple_of(n)
     };
     let mut components: Vec<_> = (0..COMPONENTS)
         .map(|row| {
