@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 description = "Particles (pulsar.particles): the particle emitter component, its rows and scene rows, and the plugin's Helio feature set (Corona)"
 
+[package.metadata.cargo-shear]
+# Named only by what the macros expand to.
+ignored = ["gpui", "ui_common"]
+
 # The plugin's root crate (`particles_plugin`) links it and submits its
 # component class, scene rows, animated content and render feature.
 [lib]

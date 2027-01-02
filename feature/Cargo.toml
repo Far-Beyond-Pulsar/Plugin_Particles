@@ -19,7 +19,6 @@ gpu = [
     "dep:helio-frame-api",
     "dep:helio-feature-api",
     "dep:helio-settings",
-    "dep:pulsar_reflection",
     "dep:helio-core",
     "dep:glam",
     "dep:wgpu",
@@ -37,7 +36,6 @@ helio-scene-join = { workspace = true, optional = true }
 helio-frame-api = { workspace = true, optional = true }
 helio-feature-api = { workspace = true, optional = true }
 helio-settings = { workspace = true, optional = true }
-pulsar_reflection = { workspace = true, optional = true }
 helio-core = { workspace = true, optional = true }
 # The frame's world origin (`PrepareContext::world_origin`).
 glam = { workspace = true, optional = true }
